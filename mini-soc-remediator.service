@@ -1,0 +1,22 @@
+[Unit]
+Description=Mini Enterprise SOC Containment Remediator Poller
+Documentation=https://github.com/RJ42-CODER/mini-enterprise-soc-dashboard
+After=network-online.target nftables.service
+Wants=network-online.target nftables.service
+
+[Service]
+Type=simple
+User=socadmin
+Group=socadmin
+WorkingDirectory=/media/sf_mini_enterprise_defensive_soc/mini_enterprise_defensive_soc
+EnvironmentFile=-/media/sf_mini_enterprise_defensive_soc/mini_enterprise_defensive_soc/.env
+ExecStart=/home/socadmin/soc-venv/bin/python agent_remediator.py
+Restart=always
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+# Ensure safe PATH
+Environment="PATH=/home/socadmin/soc-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+[Install]
+WantedBy=multi-user.target

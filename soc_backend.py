@@ -1,5 +1,5 @@
 """Starter Flask SOC API with SQLite, response actions, MITRE aggregation, and Incident Investigation."""
-import ipaddress, json, math, os, re, secrets, sqlite3, threading, time
+import ipaddress, json, math, os, re, secrets, sqlite3, threading, time, requests
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import wraps
@@ -86,8 +86,95 @@ class TokenBucketRateLimiter:
 rate_limiter = TokenBucketRateLimiter()
 unauth_rate_limiter = TokenBucketRateLimiter()
 
-ALLOWED_AGENT_IPS = []
-ALLOWED_ANALYST_IPS = []
+ALLOWED_AGENT_IPS = None
+ALLOWED_ANALYST_IPS = None
+ALLOWED_REMEDIATOR_IPS = None
+TRUSTED_PROXIES = None
+
+def get_config_or_env(var_name: str):
+    """
+    Resolve configuration value with precedence:
+    1. Explicit non-empty in-memory global override (e.g. set in unit tests)
+    2. Explicit non-empty app.config entry
+    3. Explicit empty override (list [] or empty string "") from in-memory / app.config
+    4. Environment variable from .env or OS
+    """
+    g_val = globals().get(var_name)
+    c_val = app.config.get(var_name)
+
+    if g_val:
+        return g_val
+    if c_val:
+        return c_val
+    if g_val == [] or g_val == "":
+        return []
+    if c_val == [] or c_val == "":
+        return []
+    return os.getenv(var_name, "")
+
+def is_trusted_proxy(ip_str: str, trusted_list: list) -> bool:
+    """Check if an IP address matches an entry in trusted_proxies list or CIDR networks."""
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+        for proxy in trusted_list:
+            try:
+                if "/" in proxy:
+                    if ip_obj in ipaddress.ip_network(proxy, strict=False):
+                        return True
+                else:
+                    if ip_obj == ipaddress.ip_address(proxy):
+                        return True
+            except ValueError:
+                continue
+    except ValueError:
+        pass
+    return False
+
+def get_client_ip(req) -> str:
+    """
+    Resolve client IP address securely.
+
+    Prevents IP spoofing:
+    - X-Forwarded-For is ONLY trusted if the immediate connecting peer (req.remote_addr)
+      is in TRUSTED_PROXIES.
+    - If req.remote_addr is not in TRUSTED_PROXIES, any X-Forwarded-For header is ignored
+      and req.remote_addr is used directly.
+    - If trusted, the header is traversed from right to left (closest proxy to origin client),
+      and the first non-trusted IP encountered is returned as the authentic client.
+    """
+    remote = getattr(req, "remote_addr", None) or "127.0.0.1"
+    trusted_raw = get_config_or_env("TRUSTED_PROXIES")
+    if isinstance(trusted_raw, (list, tuple, set)):
+        trusted_proxies = [str(x).strip() for x in trusted_raw if str(x).strip()]
+    elif trusted_raw:
+        trusted_proxies = [x.strip() for x in str(trusted_raw).split(",") if x.strip()]
+    else:
+        trusted_proxies = []
+
+    if not is_trusted_proxy(remote, trusted_proxies):
+        return remote
+
+    forwarded = req.headers.get("X-Forwarded-For", "").strip()
+    if not forwarded:
+        return remote
+
+    parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+    for ip_cand in reversed(parts):
+        try:
+            ipaddress.ip_address(ip_cand)
+        except ValueError:
+            continue
+        if not is_trusted_proxy(ip_cand, trusted_proxies):
+            return ip_cand
+
+    for ip_cand in parts:
+        try:
+            ipaddress.ip_address(ip_cand)
+            return ip_cand
+        except ValueError:
+            continue
+
+    return remote
 
 def is_ip_allowed(client_ip: str, role: str) -> bool:
     """
@@ -98,20 +185,42 @@ def is_ip_allowed(client_ip: str, role: str) -> bool:
       for that role. This behavior is intentionally retained for flexible deployments, but
       token authentication remains strictly required on all protected endpoints.
     - Explicit configuration:
-      ALLOWED_AGENT_IPS: Comma-separated string or list of permitted agent IPs/CIDRs.
       ALLOWED_ANALYST_IPS: Comma-separated string or list of permitted analyst IPs/CIDRs.
+      ALLOWED_AGENT_IPS / ALLOWED_SENSOR_IPS: Comma-separated permitted sensor IPs/CIDRs.
+      ALLOWED_REMEDIATOR_IPS: Comma-separated permitted remediator IPs/CIDRs (falls back to agent allowlist).
     - Loopback access (127.0.0.1, ::1) is permitted only if SOC_ALLOW_LOOPBACK is enabled (default: true).
     """
-    var_name = "ALLOWED_AGENT_IPS" if role == "agent" else "ALLOWED_ANALYST_IPS"
-    allowlist_raw = app.config.get(var_name) or globals().get(var_name) or os.getenv(var_name, "")
+    if role in ("agent", "sensor"):
+        var_names = ["ALLOWED_AGENT_IPS", "ALLOWED_SENSOR_IPS"]
+    elif role == "remediator":
+        var_names = ["ALLOWED_REMEDIATOR_IPS"]
+    else:
+        var_names = ["ALLOWED_ANALYST_IPS"]
+
+    allowlist_raw = None
+    for vn in var_names:
+        allowlist_raw = get_config_or_env(vn)
+        if allowlist_raw:
+            break
+
+    # If remediator allowlist is not explicitly set, fall back to agent allowlist if present
+    if not allowlist_raw and role == "remediator":
+        for vn in ["ALLOWED_AGENT_IPS", "ALLOWED_SENSOR_IPS"]:
+            allowlist_raw = get_config_or_env(vn)
+            if allowlist_raw:
+                break
+
     if not allowlist_raw:
         return True
+
     if isinstance(allowlist_raw, (list, tuple, set)):
         items = [str(x).strip() for x in allowlist_raw if str(x).strip()]
     else:
         items = [x.strip() for x in str(allowlist_raw).split(",") if x.strip()]
+
     if not items:
         return True
+
     try:
         ip = ipaddress.ip_address(client_ip)
     except ValueError:
@@ -169,6 +278,14 @@ def get_agent_token():
 def get_analyst_token():
     """Return configured analyst token for dashboard API access."""
     return app.config.get("ANALYST_TOKEN") or os.getenv("ANALYST_TOKEN") or ""
+
+def get_remediator_token():
+    """Return configured remediator token (accepts SOC_REMEDIATOR_TOKEN, falls back to SOC_AGENT_TOKEN)."""
+    return (
+        app.config.get("SOC_REMEDIATOR_TOKEN")
+        or os.getenv("SOC_REMEDIATOR_TOKEN")
+        or get_agent_token()
+    )
 
 def get_bind_host():
     """Return configured bind host for Flask listener (default: 0.0.0.0)."""
@@ -416,6 +533,7 @@ def validate_startup_config():
     errors = []
     agent_tok = get_agent_token()
     analyst_tok = get_analyst_token()
+    remediator_tok = get_remediator_token()
 
     if not agent_tok:
         errors.append("Missing agent authentication token: Set SOC_AGENT_TOKEN (or SOC_API_KEY) in .env or environment.")
@@ -426,6 +544,9 @@ def validate_startup_config():
         errors.append("Missing analyst authentication token: Set ANALYST_TOKEN in .env or environment.")
     elif analyst_tok.startswith("replace_with_"):
         errors.append("Placeholder analyst token detected: Replace placeholder in .env with your actual random secret.")
+
+    if remediator_tok and remediator_tok.startswith("replace_with_"):
+        errors.append("Placeholder remediator token detected: Replace placeholder in .env with your actual random secret.")
 
     raw_port = app.config.get("SOC_PORT") or os.getenv("SOC_PORT", "8443")
     try:
@@ -464,11 +585,126 @@ def validate_startup_config():
         "agent_token_len": len(agent_tok),
         "analyst_auth_configured": bool(analyst_tok),
         "analyst_token_len": len(analyst_tok),
+        "remediator_auth_configured": bool(remediator_tok),
+        "remediator_token_len": len(remediator_tok),
         "soar_dry_run": is_soar_dry_run(),
         "soar_mode": get_soar_mode(),
     }
 
-# 6 Core MITRE ATT&CK Mappings
+# ---------------------------------------------------------------------------
+# Real-Time Slack Incident Webhook & Dispatcher (Module 1)
+# ---------------------------------------------------------------------------
+
+SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
+
+def send_slack_containment_alert(attacker_ip, attack_type, mitre_id, status="CONTAINED", confidence="100% (Decoy Verified)"):
+    webhook_url = os.getenv("SLACK_WEBHOOK_URL") or SLACK_WEBHOOK_URL or app.config.get("SLACK_WEBHOOK_URL", "")
+    if not webhook_url:
+        print("[!] SLACK_WEBHOOK_URL not configured. Skipping alert.")
+        return
+
+    color = "#E01E5A" if status == "CONTAINED" else "#ECB22E"
+    payload = {
+        "text": f"🚨 *CRITICAL SECURITY ALERT*: {attack_type} ({mitre_id})",
+        "attachments": [
+            {
+                "color": color,
+                "blocks": [
+                    {
+                        "type": "header",
+                        "text": {
+                            "type": "plain_text",
+                            "text": "🚨 Host Defense: Autonomous Containment Triggered",
+                            "emoji": True
+                        }
+                    },
+                    {
+                        "type": "section",
+                        "fields": [
+                            {"type": "mrkdwn", "text": f"*Attacker IP:*\n`{attacker_ip}`"},
+                            {"type": "mrkdwn", "text": f"*Action Enforced:*\n`nftables drop ({status})`"},
+                            {"type": "mrkdwn", "text": f"*Technique:*\n`{mitre_id} - {attack_type}`"},
+                            {"type": "mrkdwn", "text": f"*Confidence:*\n`{confidence}`"}
+                        ]
+                    },
+                    {
+                        "type": "context",
+                        "elements": [
+                            {"type": "mrkdwn", "text": "*Engine:* Aegis-SOC Autonomous Response Pipeline"}
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    try:
+        resp = requests.post(webhook_url, json=payload, timeout=3)
+        if resp.status_code != 200:
+            print(f"[-] Slack returned status code {resp.status_code}: {resp.text}")
+    except Exception as e:
+        print(f"[-] Failed to deliver Slack webhook: {e}")
+
+def notify_slack(attacker_ip: str, attack_type: str, mitre_id: str, status: str, confidence: str) -> bool:
+    """
+    Format and post real-time incident containment alert to Slack Block Kit webhook.
+    """
+    webhook_url = app.config.get("SLACK_WEBHOOK_URL") or os.getenv("SLACK_WEBHOOK_URL", "")
+    if not webhook_url:
+        app.logger.debug("SLACK_WEBHOOK_URL not configured; skipping Slack dispatch")
+        return False
+
+    payload = {
+        "text": f"🚨 Host Defense: Autonomous Containment Enforced - {attacker_ip}",
+        "blocks": [
+            {
+                "type": "header",
+                "text": {
+                    "type": "plain_text",
+                    "text": "🚨 Host Defense: Autonomous Containment Enforced",
+                    "emoji": True
+                }
+            },
+            {
+                "type": "section",
+                "fields": [
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*Attacker IP:*\n{attacker_ip}"
+                    },
+                    {
+                        "type": "mrkdwn",
+                        "text": "*Mitigation:*\nnftables drop"
+                    },
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*MITRE Technique:*\n{mitre_id or 'N/A'}"
+                    },
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*Confidence Index:*\n{confidence}"
+                    }
+                ]
+            },
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": f"*Attack Type:* {attack_type} | *Status:* {status}"
+                    }
+                ]
+            }
+        ]
+    }
+
+    try:
+        resp = requests.post(webhook_url, json=payload, timeout=(3.05, 5))
+        return resp.status_code == 200
+    except Exception as e:
+        app.logger.warning(f"Slack webhook notification failed: {e}")
+        return False
+
+# 6 Core MITRE ATT&CK Mappings + Canary Breach
 REGISTRY = {
  "PORT_SCAN": ("T1046", "Network Service Discovery", "Reconnaissance"),
  "DIR_FUZZ": ("T1083", "File and Directory Discovery", "Discovery"),
@@ -476,6 +712,7 @@ REGISTRY = {
  "SQL_INJECTION": ("T1190", "Exploit Public-Facing Application", "Initial Access"),
  "BRUTE_FORCE_AUTH": ("T1110", "Brute Force", "Credential Access"),
  "COMMAND_INJECTION": ("T1059", "Command and Scripting Interpreter", "Execution"),
+ "CANARY_TRIGGERED": ("T1083", "Canary Token Breach", "Discovery"),
 }
 
 # ---------------------------------------------------------------------------
@@ -578,6 +815,22 @@ RESPONSE_POLICIES: Dict[str, Dict[str, Any]] = {
         "description": "Reject the request at application layer and investigate possible command execution across host process tree.",
         "pending_reason": "Host process execution auditing and application input sanitizer pending deployment. Firewall blocking is insufficient.",
     },
+    "CANARY_TRIGGERED": {
+        "signature": "CANARY_TRIGGERED",
+        "technique_id": "T1083",
+        "technique_name": "Canary Token Breach",
+        "tactic": "Discovery",
+        "policy_name": "Canary Deception Defense & Host Containment Policy",
+        "trigger_conditions": "Canary token or trap tripwire triggered by adversary",
+        "selected_response": "IMMEDIATE_HOST_CONTAINMENT",
+        "action_type": "BLOCK_IP",
+        "scope": "network_layer",
+        "duration_seconds": 3600,
+        "verification_method": "host_nftables_query",
+        "is_supported": True,
+        "description": "Immediately contain attacker IP via host nftables drop upon verified canary breach.",
+        "pending_reason": None,
+    },
 }
 
 SAFE_FALLBACK_POLICY: Dict[str, Any] = {
@@ -662,6 +915,10 @@ EVENT_NORMALIZATION = {
     "CMD_INJECTION": "COMMAND_INJECTION",
     "OS_COMMAND_INJECTION": "COMMAND_INJECTION",
     "COMMAND-INJECTION": "COMMAND_INJECTION",
+    # CANARY_TRIGGERED
+    "CANARY_TRIGGERED": "CANARY_TRIGGERED",
+    "CANARY": "CANARY_TRIGGERED",
+    "CANARY_TOKEN": "CANARY_TRIGGERED",
 }
 
 # Non-attack operational events (acknowledged safely without false-positive attack alerts)
@@ -717,6 +974,10 @@ VALID_CLASSIFICATIONS = (
     "INCONCLUSIVE"
 )
 
+_db_write_lock = threading.RLock()
+_expiry_check_lock = threading.Lock()
+_last_expiry_check_ts = 0.0
+
 def now(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 def parse_iso_ts(ts_str: str) -> float:
@@ -734,6 +995,66 @@ def parse_iso_ts(ts_str: str) -> float:
         return time.mktime(time.strptime(ts_str[:19], "%Y-%m-%d %H:%M:%S"))
     except Exception:
         return time.time()
+
+def parse_time_range(
+    range_str: Optional[str],
+    from_time_str: Optional[str] = None,
+    to_time_str: Optional[str] = None,
+    now_epoch: Optional[float] = None
+) -> Tuple[Optional[str], Optional[str], str]:
+    """
+    Parse standardized time-range filter parameters into ISO8601 UTC bounds.
+    Supported ranges:
+    - '15m' / 'last_15m': Last 15 minutes
+    - '1h'  / 'last_hour': Last 1 hour
+    - '24h' / 'last_24h': Last 24 hours
+    - '7d'  / 'last_7d': Last 7 days
+    - 'custom': Explicit from_time and to_time bounds
+    - 'all': No time bounds (all-time)
+
+    Returns: (from_iso: Optional[str], to_iso: Optional[str], resolved_range: str)
+    """
+    cur_epoch = now_epoch if now_epoch is not None else time.time()
+    clean_range = (range_str or "").strip().lower()
+
+    if clean_range in ("15m", "last_15m", "15_min", "15min"):
+        from_ts = cur_epoch - 900.0
+        from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return from_iso, None, "15m"
+
+    if clean_range in ("1h", "last_hour", "last_1h", "1hour", "hour"):
+        from_ts = cur_epoch - 3600.0
+        from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return from_iso, None, "1h"
+
+    if clean_range in ("24h", "last_24h", "24_hours", "day", "1d"):
+        from_ts = cur_epoch - 86400.0
+        from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return from_iso, None, "24h"
+
+    if clean_range in ("7d", "last_7d", "7_days", "week", "1w"):
+        from_ts = cur_epoch - (7 * 86400.0)
+        from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return from_iso, None, "7d"
+
+    if clean_range == "custom" or (from_time_str or to_time_str):
+        from_iso = None
+        to_iso = None
+        if from_time_str:
+            try:
+                f_epoch = parse_iso_ts(from_time_str)
+                from_iso = datetime.fromtimestamp(f_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                pass
+        if to_time_str:
+            try:
+                t_epoch = parse_iso_ts(to_time_str)
+                to_iso = datetime.fromtimestamp(t_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                pass
+        return from_iso, to_iso, "custom"
+
+    return None, None, "all"
 
 def compute_action_expiry(action: Dict[str, Any], current_time: Optional[float] = None) -> Tuple[bool, Optional[int], Optional[str]]:
     """
@@ -781,11 +1102,77 @@ def compute_action_expiry(action: Dict[str, Any], current_time: Optional[float] 
     expires_iso = datetime.fromtimestamp(expires_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return is_expired, remaining, expires_iso
 
-def check_and_update_expired_controls(c: sqlite3.Connection, current_time: Optional[float] = None):
+def safe_update_expired_controls(min_interval: float = 2.0, current_time: Optional[float] = None):
+    """
+    Safely evaluate and update expired containment controls with debounce and concurrency guards.
+    Avoids redundant writes and lock contention during concurrent GET requests.
+    """
+    global _last_expiry_check_ts
+    now_epoch = current_time if current_time is not None else time.time()
+    if (now_epoch - _last_expiry_check_ts) < min_interval:
+        return
+    if not _expiry_check_lock.acquire(blocking=False):
+        return
+    try:
+        if (now_epoch - _last_expiry_check_ts) < min_interval:
+            return
+        _last_expiry_check_ts = now_epoch
+        with db() as c:
+            rows = c.execute("""
+                SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds
+                FROM response_actions
+                WHERE timeout_seconds IS NOT NULL AND timeout_seconds > 0
+                  AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
+            """).fetchall()
+
+        expired_items = []
+        for r in rows:
+            act_dict = dict(r)
+            is_exp, rem, exp_iso = compute_action_expiry(act_dict, current_time)
+            if is_exp:
+                expired_items.append((act_dict, exp_iso))
+
+        if not expired_items:
+            return
+
+        with _db_write_lock:
+            with db(write=True) as wc:
+                for act_dict, exp_iso in expired_items:
+                    aid = act_dict["action_id"]
+                    wc.execute("""
+                        UPDATE response_actions
+                        SET status = 'EXPIRED', expires_at = ?, message = COALESCE(message, '') || ' [EXPIRED: timeout reached]'
+                        WHERE action_id = ? AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
+                    """, (exp_iso, aid))
+                    inc_id = act_dict.get("incident_id")
+                    if inc_id:
+                        other_active = wc.execute("""
+                            SELECT action_id FROM response_actions
+                            WHERE incident_id = ? AND action_id != ? AND status = 'VERIFIED'
+                        """, (inc_id, aid)).fetchone()
+                        if not other_active:
+                            wc.execute("""
+                                UPDATE incidents SET defense_status = 'Expired', updated_at = ? WHERE incident_id = ?
+                            """, (now(), inc_id))
+                            wc.execute("""
+                                INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
+                                VALUES (?, 'SYSTEM', ?, ?, 'STATUS_CHANGE')
+                            """, (inc_id, now(), f"Temporary containment action #{aid} for target {act_dict['target_ip']} expired ({act_dict['timeout_seconds']}s timeout elapsed). Status: EXPIRED."))
+    except Exception as exc:
+        app.logger.warning(f"Background expiry evaluation error (non-fatal): {exc}")
+    finally:
+        _expiry_check_lock.release()
+
+def check_and_update_expired_controls(c: Optional[sqlite3.Connection] = None, current_time: Optional[float] = None):
     """
     Evaluate active temporary containment controls and transition expired ones to EXPIRED.
     Ensures active verified mitigations reflect real-time host status.
+    If connection 'c' is provided, performs check on that connection safely without redundant writes.
     """
+    if c is None:
+        safe_update_expired_controls(min_interval=0.0, current_time=current_time)
+        return
+
     rows = c.execute("""
         SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds
         FROM response_actions
@@ -793,16 +1180,24 @@ def check_and_update_expired_controls(c: sqlite3.Connection, current_time: Optio
           AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
     """).fetchall()
 
+    expired_candidates = []
     for r in rows:
         act_dict = dict(r)
-        is_expired, remaining, expires_iso = compute_action_expiry(act_dict, current_time)
-        if is_expired:
+        is_exp, rem, exp_iso = compute_action_expiry(act_dict, current_time)
+        if is_exp:
+            expired_candidates.append((act_dict, exp_iso))
+
+    if not expired_candidates:
+        return
+
+    with _db_write_lock:
+        for act_dict, exp_iso in expired_candidates:
             aid = act_dict["action_id"]
             c.execute("""
                 UPDATE response_actions
                 SET status = 'EXPIRED', expires_at = ?, message = COALESCE(message, '') || ' [EXPIRED: timeout reached]'
-                WHERE action_id = ?
-            """, (expires_iso, aid))
+                WHERE action_id = ? AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
+            """, (exp_iso, aid))
             inc_id = act_dict.get("incident_id")
             if inc_id:
                 other_active = c.execute("""
@@ -817,6 +1212,11 @@ def check_and_update_expired_controls(c: sqlite3.Connection, current_time: Optio
                         INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
                         VALUES (?, 'SYSTEM', ?, ?, 'STATUS_CHANGE')
                     """, (inc_id, now(), f"Temporary containment action #{aid} for target {act_dict['target_ip']} expired ({act_dict['timeout_seconds']}s timeout elapsed). Status: EXPIRED."))
+        try:
+            c.commit()
+        except Exception:
+            pass
+
 
 def validate_verification_evidence(action: Dict[str, Any], evidence_data: Optional[Any] = None) -> Tuple[bool, str, Dict[str, Any]]:
     """
@@ -951,6 +1351,18 @@ def validate_verification_evidence(action: Dict[str, Any], evidence_data: Option
     if ev_ip and str(ev_ip).strip() != target_ip:
         return False, f"Verification failed: evidence target IP '{ev_ip}' does not match action target IP '{target_ip}'", evidence_dict
 
+    # 5b. Enforcement Host validation
+    ev_host = evidence_dict.get("enforcement_host") or evidence_dict.get("host")
+    expected_host = (
+        app.config.get("EXPECTED_ENFORCEMENT_HOST")
+        or os.getenv("EXPECTED_ENFORCEMENT_HOST", "")
+    ).strip()
+    if expected_host and ev_host:
+        if str(ev_host).strip().lower() != expected_host.lower():
+            return False, f"Verification failed: evidence enforcement host '{ev_host}' does not match expected host '{expected_host}'", evidence_dict
+    if expected_host and ev_host in ("127.0.0.1", "localhost") and expected_host not in ("127.0.0.1", "localhost"):
+        return False, f"Verification failed: firewall command was executed on local dashboard host instead of enforcement host '{expected_host}'", evidence_dict
+
     # 6. Timestamp verification
     ev_ts = evidence_dict.get("timestamp") or evidence_dict.get("verified_at")
     if ev_ts:
@@ -984,6 +1396,30 @@ def validate_verification_evidence(action: Dict[str, Any], evidence_data: Option
         )
         if not has_syntax:
             return False, "Verification failed: evidence is arbitrary text without valid firewall/nftables syntax.", evidence_dict
+
+        # Confirm base chain and hook semantics
+        if evidence_dict.get("chain"):
+            ch = str(evidence_dict.get("chain")).lower().strip()
+            if ch not in ("input", "forward"):
+                return False, f"Verification failed: rule must belong to base chain 'input' (got '{ch}')", evidence_dict
+        if evidence_dict.get("hook"):
+            hk = str(evidence_dict.get("hook")).lower().strip()
+            if hk not in ("input", "forward"):
+                return False, f"Verification failed: rule must hook 'input' traffic (got '{hk}')", evidence_dict
+        if evidence_dict.get("direction"):
+            dr = str(evidence_dict.get("direction")).lower().strip()
+            if dr not in ("input", "inbound"):
+                return False, f"Verification failed: rule must apply to inbound/input traffic direction (got '{dr}')", evidence_dict
+        if evidence_dict.get("set_type"):
+            st = str(evidence_dict.get("set_type")).lower().strip()
+            if st != "ipv4_addr":
+                return False, f"Verification failed: set type must be 'ipv4_addr' (got '{st}')", evidence_dict
+        if evidence_dict.get("table"):
+            tbl = str(evidence_dict.get("table")).lower().strip()
+            if tbl not in ("mini_enterprise", "filter"):
+                return False, f"Verification failed: unexpected nftables table '{tbl}' (expected 'mini_enterprise')", evidence_dict
+        if evidence_dict.get("enforcement_mode") is False or evidence_dict.get("is_dry_run") is True:
+            return False, "Verification failed: evidence indicates action was executed in dry-run simulation mode without live kernel enforcement", evidence_dict
 
         # Reject non-blocking rules (e.g. accept without drop/reject)
         if "accept" in lower_ev and "drop" not in lower_ev and "reject" not in lower_ev and not evidence_dict.get("rule_references_set"):
@@ -1081,19 +1517,51 @@ def resolve_incident_defense_status(inc: Dict[str, Any], actions: List[Dict[str,
     return "Detected", None
 
 @contextmanager
-def db(db_path=None):
+def db(db_path=None, write=False):
     target = db_path or get_db_path()
-    c = sqlite3.connect(target, timeout=10)
+    c = sqlite3.connect(target, timeout=30.0)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
     c.execute("PRAGMA foreign_keys=ON")
-    try:
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    if write:
+        _db_write_lock.acquire()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            yield c
+            c.commit()
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            _db_write_lock.release()
+            c.close()
+    else:
+        try:
+            yield c
+            if c.in_transaction:
+                c.commit()
+        except Exception:
+            try:
+                c.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            c.close()
+
+@contextmanager
+def db_write(db_path=None):
+    """Explicit write transaction context with process-level lock and BEGIN IMMEDIATE."""
+    with db(db_path=db_path, write=True) as c:
         yield c
-        c.commit()
-    finally:
-        c.close()
 
 def init_db(db_path=None):
-    with db(db_path) as c:
+    with db(db_path, write=True) as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript("""
         CREATE TABLE IF NOT EXISTS alerts(
@@ -1166,6 +1634,8 @@ def init_db(db_path=None):
         cols_alerts = [r[1] for r in c.execute("PRAGMA table_info(alerts)").fetchall()]
         if "incident_id" not in cols_alerts:
             c.execute("ALTER TABLE alerts ADD COLUMN incident_id INTEGER REFERENCES incidents(incident_id)")
+        if "ingested_at" not in cols_alerts:
+            c.execute("ALTER TABLE alerts ADD COLUMN ingested_at TEXT")
         c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_incident ON alerts(incident_id)")
 
         for col_name, col_type in [
@@ -1192,10 +1662,18 @@ def init_db(db_path=None):
             if col_name not in cols_alerts:
                 c.execute(f"ALTER TABLE alerts ADD COLUMN {col_name} {col_type}")
 
-        # Indices for alert filtering
+        # High-performance indices for alerts, time-filtering, and aggregation
         c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_class ON alerts(classification_type)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_timestamp ON alerts(timestamp)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_signature ON alerts(signature)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts(severity)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_time_sig ON alerts(timestamp, signature)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_incidents_created ON incidents(created_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_actions_target ON response_actions(target_ip)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_actions_timeout_status ON response_actions(timeout_seconds, status)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_actions_created ON response_actions(created_at)")
 
         # Create alert_notes, soc_security_events, and ingestion_telemetry tables
         c.executescript("""
@@ -1231,6 +1709,16 @@ def init_db(db_path=None):
           error_reason TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_ingest_time ON ingestion_telemetry(timestamp);
+
+        CREATE TABLE IF NOT EXISTS preflight_audits(
+          id INTEGER PRIMARY KEY,
+          run_id TEXT,
+          score INT,
+          status TEXT,
+          summary_json TEXT,
+          timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_preflight_id ON preflight_audits(id DESC);
         """)
 
         # Safe migration: ensure columns exist on response_actions
@@ -1409,7 +1897,7 @@ def auth(role):
     def deco(fn):
         @wraps(fn)
         def inner(*a, **kw):
-            client_ip = request.remote_addr or "127.0.0.1"
+            client_ip = get_client_ip(request)
 
             # 1. IP allowlist check
             if not is_ip_allowed(client_ip, role):
@@ -1422,22 +1910,42 @@ def auth(role):
                 )
                 return jsonify(error="Forbidden: Host IP not authorized"), 403
 
-            # 2. Token configuration check
-            expected = get_agent_token() if role == "agent" else get_analyst_token()
-            if not expected:
-                app.logger.warning(
-                    f"Authentication rejected on {request.method} {request.path}: "
-                    f"{role} authentication is not configured on the SOC backend (missing token)"
-                )
-                return jsonify(error=f"{role} auth not configured"), 503
-
-            # 3. Token extraction
+            # 2. Token extraction & validation
             header = request.headers.get("Authorization", "")
             token = header[7:].strip() if header.startswith("Bearer ") else ""
             if not token and not header:
                 token = request.headers.get("X-API-Key", "").strip()
 
-            # 4. Token validation before consuming authenticated rate limit
+            if role in ("agent", "sensor"):
+                expected = get_agent_token()
+                if not expected:
+                    app.logger.warning(
+                        f"Authentication rejected on {request.method} {request.path}: "
+                        f"{role} authentication is not configured on the SOC backend (missing token)"
+                    )
+                    return jsonify(error=f"{role} auth not configured"), 503
+                token_valid = bool(token) and secrets.compare_digest(token, expected)
+            elif role == "remediator":
+                rem_tok = app.config.get("SOC_REMEDIATOR_TOKEN") or os.getenv("SOC_REMEDIATOR_TOKEN")
+                expected = rem_tok if rem_tok else get_agent_token()
+                if not expected:
+                    app.logger.warning(
+                        f"Authentication rejected on {request.method} {request.path}: "
+                        f"remediator authentication is not configured on the SOC backend (missing token)"
+                    )
+                    return jsonify(error="remediator auth not configured"), 503
+                token_valid = bool(token) and secrets.compare_digest(token, expected)
+            else:
+                expected = get_analyst_token()
+                if not expected:
+                    app.logger.warning(
+                        f"Authentication rejected on {request.method} {request.path}: "
+                        f"{role} authentication is not configured on the SOC backend (missing token)"
+                    )
+                    return jsonify(error=f"{role} auth not configured"), 503
+                token_valid = bool(token) and secrets.compare_digest(token, expected)
+
+            # 3. Token presence validation before consuming authenticated rate limit
             # Unauthenticated requests are throttled separately so they cannot exhaust authenticated agent quota
             unauth_limit = int(app.config.get("SOC_UNAUTH_RATE_LIMIT_PER_MINUTE") or os.getenv("SOC_UNAUTH_RATE_LIMIT_PER_MINUTE", "60"))
             if not token:
@@ -1457,7 +1965,7 @@ def auth(role):
                 )
                 return jsonify(error="Unauthorized"), 401
 
-            if not secrets.compare_digest(token, expected):
+            if not token_valid:
                 unauth_allowed, _, retry_after = unauth_rate_limiter.is_allowed(client_ip, unauth_limit)
                 if not unauth_allowed:
                     resp = jsonify(error="Rate limit exceeded for unauthenticated requests.")
@@ -1469,7 +1977,7 @@ def auth(role):
                     f"Invalid {role} token supplied (length: {len(token)})"
                 )
                 log_soc_security_event(
-                    "INVALID_TOKEN" if role == "agent" else "FAILED_LOGIN",
+                    "INVALID_TOKEN" if role in ("agent", "sensor", "remediator") else "FAILED_LOGIN",
                     client_ip, request.path, "medium",
                     f"Invalid {role} token supplied (length: {len(token)})"
                 )
@@ -1550,19 +2058,67 @@ def enqueue(target, kind, actor, timeout=None, incident_id=None, message=""):
     valid_kinds = ("BLOCK_IP", "UNBLOCK_IP", "RATE_LIMIT", "APP_REJECT", "AUTH_THROTTLE", "LOG_MONITOR")
     if kind not in valid_kinds: raise ValueError("Unsupported action")
     if timeout is not None and not 1 <= int(timeout) <= 604800: raise ValueError("Timeout must be 1 second to 7 days")
-    with db() as c:
+    with db(write=True) as c:
         cur = c.execute("""INSERT INTO response_actions
           (incident_id,target_ip,action_type,status,triggered_by,created_at,timeout_seconds,message)
           VALUES(?,?,?,'PENDING',?,?,?,?)""", (incident_id,target,kind,actor,now(),timeout,message))
-        return cur.lastrowid
+        aid = cur.lastrowid
+
+    # Trigger Slack webhook for response actions inserted into response_actions
+    try:
+        is_high = (kind in ("BLOCK_IP", "RATE_LIMIT"))
+        attack_type = kind
+        mitre_id = "N/A"
+        confidence = "High Confidence"
+        if incident_id:
+            with db() as c:
+                inc = c.execute("SELECT severity, signature, mitre_id FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
+                if inc:
+                    if str(inc["severity"]).lower() in ("high", "critical"):
+                        is_high = True
+                    attack_type = inc["signature"] or kind
+                    mitre_id = inc["mitre_id"] or "N/A"
+                    confidence = f"High Incident Severity ({inc['severity']})"
+        if is_high:
+            send_slack_containment_alert(
+                attacker_ip=target,
+                attack_type=attack_type,
+                mitre_id=mitre_id,
+                status="CONTAINED" if kind == "BLOCK_IP" else f"QUEUED_{kind}",
+                confidence=confidence
+            )
+            notify_slack(
+                attacker_ip=target,
+                attack_type=attack_type,
+                mitre_id=mitre_id,
+                status=f"QUEUED_{kind}",
+                confidence=confidence
+            )
+    except Exception as e:
+        app.logger.warning(f"Error checking Slack webhook trigger on enqueue: {e}")
+
+    return aid
 
 @app.get("/")
 def index():
+    client_ip = get_client_ip(request)
+    if not is_ip_allowed(client_ip, "analyst"):
+        app.logger.warning(
+            f"Access forbidden: {client_ip} is not in analyst allowlist on GET /"
+        )
+        log_soc_security_event(
+            "IP_RESTRICTED", client_ip, "/", "high",
+            "Client IP not authorized by ALLOWED_ANALYST_IPS for dashboard UI"
+        )
+        return jsonify(error="Forbidden: Host IP not authorized"), 403
     dry = is_soar_dry_run()
+    tok = get_analyst_token() or ""
     return render_template(
         "index.html",
         soar_dry_run=dry,
-        soar_mode="DRY-RUN" if dry else "ENFORCEMENT"
+        soar_mode="DRY-RUN" if dry else "ENFORCEMENT",
+        analyst_token=tok,
+        cache_bust=int(time.time())
     )
 
 @app.get("/api/health")
@@ -1874,17 +2430,17 @@ def ingest():
             pass
 
     try:
-        with db() as c:
-            # 1. Insert alert with extended classification, telemetry, and evidence columns
+        with db(write=True) as c:
+            # 1. Insert alert with extended classification, telemetry, ingested_at, and evidence columns
             c.execute("""INSERT OR IGNORE INTO alerts
-              (event_id,source_ip,signature,severity,timestamp,message,mitre_id,
+              (event_id,source_ip,signature,severity,timestamp,ingested_at,message,mitre_id,
                http_method,requested_path,response_status,detection_reason,
                metadata_json,destination_ip,destination_port,protocol,
                classification_type,detection_method,confidence,anomaly_score,
                model_name,model_version,status,analyst_disposition,
                measurement_window_seconds,threshold_value,observed_value)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',NULL,?,?,?)""",
-              (event_id, source, sig, severity, ts, msg, mitre,
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',NULL,?,?,?)""",
+              (event_id, source, sig, severity, ts, now(), msg, mitre,
                http_method if requested_path else None,
                requested_path if requested_path else None,
                response_status,
@@ -1941,6 +2497,24 @@ def ingest():
         record_ingestion_metric(source, "FAILED", event_id, str(e))
         return jsonify(error=f"Database persistence error: {str(e)}"), 500
 
+    # Trigger Slack webhook for CANARY_TRIGGERED events
+    if cleaned_sig in ("CANARY_TRIGGERED", "CANARY") or sig == "CANARY_TRIGGERED":
+        conf_str = str(d.get("confidence") or "100% (Decoy Verified)")
+        send_slack_containment_alert(
+            attacker_ip=source,
+            attack_type="CANARY_TRIGGERED",
+            mitre_id=mitre or "T1083",
+            status="CONTAINED",
+            confidence=conf_str
+        )
+        notify_slack(
+            attacker_ip=source,
+            attack_type="CANARY_TRIGGERED",
+            mitre_id=mitre or "T1083",
+            status="CANARY_TRIGGERED",
+            confidence=conf_str
+        )
+
     return jsonify(
         status="accepted",
         event_id=event_id,
@@ -1954,15 +2528,15 @@ def ingest():
     ), 202
 
 @app.get("/api/agent/pending-actions")
-@auth("agent")
+@auth("remediator")
 def pending():
     with db() as c:
-        rows = c.execute("""SELECT action_id,target_ip,action_type AS type,timeout_seconds
-          FROM response_actions WHERE status='APPROVED' ORDER BY action_id LIMIT 10""").fetchall()
+        rows = c.execute("""SELECT action_id,target_ip,action_type AS type,timeout_seconds,status
+          FROM response_actions WHERE status IN ('APPROVED', 'VERIFICATION_PENDING') ORDER BY action_id LIMIT 10""").fetchall()
     return jsonify(status="success",actions=[dict(r) for r in rows])
 
 @app.post("/api/agent/action-status")
-@auth("agent")
+@auth("remediator")
 def status():
     d = request.get_json(silent=True) or {}
     try:
@@ -1977,7 +2551,7 @@ def status():
     if state not in ("EXECUTED", "FAILED", "DRY_RUN", "MITIGATION_APPLIED"):
         return jsonify(error="Invalid status"), 400
 
-    client_ip = request.remote_addr or "127.0.0.1"
+    client_ip = get_client_ip(request)
 
     with db() as c:
         action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
@@ -2039,14 +2613,43 @@ def status():
                 VALUES (?, 'SYSTEM', ?, ?, 'CONTAINMENT_REQUEST')
             """, (inc_id, now(), f"Agent reported action #{aid} status as {state}. Message: {msg[:120]}"))
 
+        # Trigger Slack webhook when action is executed by agent
+        if state in ("EXECUTED", "MITIGATION_APPLIED", "CONTAINED"):
+            try:
+                target_ip = act_dict.get("target_ip")
+                act_type = act_dict.get("action_type")
+                mitre_id = "N/A"
+                sig = act_type
+                if inc_id:
+                    inc = c.execute("SELECT signature, mitre_id FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
+                    if inc:
+                        sig = inc["signature"] or act_type
+                        mitre_id = inc["mitre_id"] or "N/A"
+                send_slack_containment_alert(
+                    attacker_ip=target_ip,
+                    attack_type=sig,
+                    mitre_id=mitre_id,
+                    status="CONTAINED",
+                    confidence="Verified Executed by Agent"
+                )
+                notify_slack(
+                    attacker_ip=target_ip,
+                    attack_type=sig,
+                    mitre_id=mitre_id,
+                    status=f"EXECUTED_{state}",
+                    confidence="Verified Executed by Agent"
+                )
+            except Exception as e:
+                app.logger.warning(f"Error triggering Slack webhook on agent status: {e}")
+
     return jsonify(status="acknowledged")
 
 @app.post("/api/agent/response-actions/<int:aid>/evidence")
-@auth("agent")
+@auth("remediator")
 def submit_agent_verification_evidence(aid):
     """Allow remediator agent to submit authentic host firewall verification evidence."""
     d = request.get_json(silent=True) or {}
-    client_ip = request.remote_addr or "127.0.0.1"
+    client_ip = get_client_ip(request)
 
     with db() as c:
         action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
@@ -2295,8 +2898,8 @@ def mark_pending_verification(aid):
         action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
         if not action:
             return jsonify(error="Action not found"), 404
-        if action["status"] not in ("EXECUTED", "MITIGATION_APPLIED", "APPROVED"):
-            return jsonify(error="Action must be in EXECUTED, MITIGATION_APPLIED, or APPROVED status to request verification"), 400
+        if action["status"] not in ("EXECUTED", "MITIGATION_APPLIED", "APPROVED", "VERIFICATION_FAILED"):
+            return jsonify(error="Action must be in EXECUTED, MITIGATION_APPLIED, APPROVED, or VERIFICATION_FAILED status to request verification"), 400
         c.execute("UPDATE response_actions SET status='VERIFICATION_PENDING' WHERE action_id=?", (aid,))
         inc_id = action["incident_id"]
         if inc_id:
@@ -2316,6 +2919,16 @@ def verify_action(aid):
             return jsonify(error="Action not found"), 404
 
         act_dict = dict(action)
+        if act_dict.get("status") == "PENDING_IMPLEMENTATION" or str(act_dict.get("action_type")).upper() not in ("BLOCK_IP", "UNBLOCK_IP"):
+            reason = act_dict.get("message") or f"Action #{aid} ({act_dict.get('action_type')}) is an application-layer policy pending deployment; host nftables verification is not applicable."
+            return jsonify(
+                status="PENDING_IMPLEMENTATION",
+                action_id=aid,
+                verified=False,
+                error=reason,
+                message=reason
+            ), 400
+
         is_valid, reason, structured_ev = validate_verification_evidence(act_dict, d)
 
         if not is_valid:
@@ -2362,6 +2975,35 @@ def verify_action(aid):
                 VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
             """, (inc_id, now(), f"Containment action #{aid} verified against host nftables. Status: VERIFIED. Evidence: {reason[:120]}"))
 
+    # Trigger Slack webhook when action is verified executed
+    try:
+        target_ip = act_dict.get("target_ip")
+        act_type = act_dict.get("action_type")
+        mitre_id = "N/A"
+        sig = act_type
+        if inc_id:
+            with db() as c_read:
+                inc = c_read.execute("SELECT signature, mitre_id FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
+                if inc:
+                    sig = inc["signature"] or act_type
+                    mitre_id = inc["mitre_id"] or "N/A"
+        send_slack_containment_alert(
+            attacker_ip=target_ip,
+            attack_type=sig,
+            mitre_id=mitre_id,
+            status="CONTAINED",
+            confidence="100% Host nftables Verified"
+        )
+        notify_slack(
+            attacker_ip=target_ip,
+            attack_type=sig,
+            mitre_id=mitre_id,
+            status="VERIFIED",
+            confidence="100% Host nftables Verified"
+        )
+    except Exception as e:
+        app.logger.warning(f"Error triggering Slack webhook on action verify: {e}")
+
     return jsonify(
         status="VERIFIED",
         action_id=aid,
@@ -2376,6 +3018,13 @@ def list_response_actions():
     target_filter = request.args.get("target_ip", "").strip()
     inc_filter = request.args.get("incident_id")
     temp_filter = request.args.get("temporary")
+    time_range = request.args.get("time_range", "").strip().lower()
+    from_time_arg = request.args.get("from_time", "").strip()
+    to_time_arg = request.args.get("to_time", "").strip()
+    from_iso, to_iso, resolved_range = parse_time_range(time_range, from_time_arg, to_time_arg)
+
+    limit = min(int(request.args.get("limit", 200)), 500) if request.args.get("limit") else None
+    offset = max(0, int(request.args.get("offset", 0)))
 
     with db() as c:
         check_and_update_expired_controls(c)
@@ -2395,8 +3044,17 @@ def list_response_actions():
                 pass
         if temp_filter and temp_filter in ("1", "true", "yes"):
             query += " AND timeout_seconds IS NOT NULL AND timeout_seconds > 0"
+        if from_iso:
+            query += " AND created_at >= ?"
+            params.append(from_iso)
+        if to_iso:
+            query += " AND created_at <= ?"
+            params.append(to_iso)
 
         query += " ORDER BY action_id DESC"
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            params.extend([limit, offset])
         rows = c.execute(query, params).fetchall()
 
         actions = []
@@ -2425,6 +3083,8 @@ def list_response_actions():
                 verified_count += 1
                 if act["is_temporary"]:
                     active_temp_count += 1
+            elif st == "PENDING_IMPLEMENTATION" or str(act.get("action_type")).upper() in ("APP_REJECT", "AUTH_THROTTLE", "LOG_MONITOR"):
+                act["defense_status"] = "Pending Implementation"
             elif st == "VERIFICATION_FAILED":
                 act["defense_status"] = "Verification Failed"
             elif st == "VERIFICATION_PENDING":
@@ -2444,11 +3104,21 @@ def list_response_actions():
             else:
                 act["evidence_parsed"] = None
 
+            ev_p = act["evidence_parsed"] if isinstance(act.get("evidence_parsed"), dict) else {}
+            act["enforcement_host"] = ev_p.get("enforcement_host") or os.getenv("ENFORCEMENT_HOST", "CN-Server")
+            if st == "VERIFICATION_FAILED":
+                act["failure_reason"] = ev_p.get("error") or ev_p.get("reason") or act.get("message") or "Verification failed against host nftables"
+            else:
+                act["failure_reason"] = None
+
             actions.append(act)
 
     return jsonify(
         status="success",
         count=len(actions),
+        time_range=resolved_range,
+        from_time=from_iso,
+        to_time=to_iso,
         actions=actions,
         active_temporary_controls_count=active_temp_count,
         expired_controls_count=expired_count,
@@ -2614,31 +3284,104 @@ def list_incidents():
     status_filter = request.args.get("status", "").upper().strip()
     sig_filter = request.args.get("signature", "").upper().strip()
     ip_filter = request.args.get("source_ip", "").strip()
+    time_range = request.args.get("time_range", "").strip().lower()
+    from_time_arg = request.args.get("from_time", "").strip()
+    to_time_arg = request.args.get("to_time", "").strip()
+    from_iso, to_iso, resolved_range = parse_time_range(time_range, from_time_arg, to_time_arg)
 
-    query = "SELECT * FROM incidents WHERE 1=1"
+    limit = min(int(request.args.get("limit", 100)), 500) if request.args.get("limit") else None
+    offset = max(0, int(request.args.get("offset", 0)))
+
+    safe_update_expired_controls(min_interval=2.0)
+
+    where_clauses = ["1=1"]
     params = []
 
     if status_filter:
         if status_filter == "OPEN":
-            query += " AND status != 'CLOSED'"
+            where_clauses.append("status != 'CLOSED'")
         elif status_filter != "ALL":
-            query += " AND status = ?"
+            where_clauses.append("status = ?")
             params.append(status_filter)
 
     if sig_filter:
-        query += " AND signature = ?"
+        where_clauses.append("signature = ?")
         params.append(sig_filter)
 
     if ip_filter:
-        query += " AND source_ip = ?"
+        where_clauses.append("source_ip = ?")
         params.append(ip_filter)
 
-    query += " ORDER BY incident_id DESC"
+    if from_iso:
+        where_clauses.append("created_at >= ?")
+        params.append(from_iso)
+
+    if to_iso:
+        where_clauses.append("created_at <= ?")
+        params.append(to_iso)
+
+    where_str = " AND ".join(where_clauses)
+    query = f"SELECT * FROM incidents WHERE {where_str} ORDER BY incident_id DESC"
+    count_query = f"SELECT COUNT(*) FROM incidents WHERE {where_str}"
 
     with db() as c:
-        check_and_update_expired_controls(c)
-        rows = c.execute(query, params).fetchall()
+        total_matching = c.execute(count_query, params).fetchone()[0]
+
+        exec_params = list(params)
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            exec_params.extend([limit, offset])
+
+        rows = c.execute(query, exec_params).fetchall()
         incidents = []
+        if not rows:
+            return jsonify(
+                status="success",
+                count=0,
+                total_matching=total_matching,
+                time_range=resolved_range,
+                from_time=from_iso,
+                to_time=to_iso,
+                incidents=[]
+            )
+
+        # Batch query alert counts and actions in 2 queries instead of N+1
+        inc_ids = [r["incident_id"] for r in rows]
+        source_ips = list({r["source_ip"] for r in rows if r["source_ip"]})
+
+        inc_placeholders = ",".join("?" for _ in inc_ids)
+        alert_count_rows = c.execute(
+            f"SELECT incident_id, COUNT(*) FROM alerts WHERE incident_id IN ({inc_placeholders}) GROUP BY incident_id",
+            inc_ids
+        ).fetchall()
+        alert_counts_map = {r[0]: r[1] for r in alert_count_rows}
+
+        act_params = list(inc_ids) + list(source_ips)
+        ip_placeholders = ",".join("?" for _ in source_ips) if source_ips else "''"
+        act_sql = f"""
+            SELECT action_id, incident_id, target_ip, action_type, status, triggered_by,
+                   created_at, executed_at, timeout_seconds, message,
+                   verification_evidence, verified_at, expires_at
+            FROM response_actions
+            WHERE incident_id IN ({inc_placeholders}) OR target_ip IN ({ip_placeholders})
+            ORDER BY action_id DESC
+        """
+        all_act_rows = c.execute(act_sql, act_params).fetchall()
+
+        actions_by_inc = {}
+        actions_by_ip = {}
+        for ar in all_act_rows:
+            ad = dict(ar)
+            is_exp, rem, exp_iso = compute_action_expiry(ad)
+            ad["is_expired"] = is_exp
+            ad["time_remaining_seconds"] = rem
+            ad["expires_at"] = exp_iso
+            ad["is_temporary"] = bool(ad.get("timeout_seconds") and int(ad["timeout_seconds"]) > 0)
+            if ad.get("incident_id"):
+                actions_by_inc.setdefault(ad["incident_id"], []).append(ad)
+            if ad.get("target_ip"):
+                actions_by_ip.setdefault(ad["target_ip"], []).append(ad)
+
         for r in rows:
             inc = dict(r)
             inc["id"] = inc["incident_id"]
@@ -2648,50 +3391,47 @@ def list_incidents():
             inc["technique_name"] = reg_info[1]
             inc["tactic"] = reg_info[2]
             inc["response_policy"] = get_response_policy(sig)
+            inc["alert_count"] = alert_counts_map.get(inc["incident_id"], 0)
 
-            # Count alerts
-            cnt = c.execute("SELECT COUNT(*) FROM alerts WHERE incident_id = ?", (inc["incident_id"],)).fetchone()[0]
-            inc["alert_count"] = cnt
+            # Deduplicate actions associated with incident_id or source_ip
+            matched_actions = []
+            seen_aids = set()
+            for a in actions_by_inc.get(inc["incident_id"], []) + actions_by_ip.get(inc["source_ip"], []):
+                if a["action_id"] not in seen_aids:
+                    seen_aids.add(a["action_id"])
+                    matched_actions.append(a)
+            matched_actions.sort(key=lambda a: int(a["action_id"]), reverse=True)
 
-            # Check actions and compute defense status & active temporary controls
-            act_rows = c.execute("""
-                SELECT action_id, incident_id, target_ip, action_type, status, triggered_by,
-                       created_at, executed_at, timeout_seconds, message,
-                       verification_evidence, verified_at, expires_at
-                FROM response_actions
-                WHERE incident_id = ? OR target_ip = ?
-                ORDER BY action_id DESC
-            """, (inc["incident_id"], inc["source_ip"])).fetchall()
+            active_temp = [
+                a for a in matched_actions
+                if a.get("is_temporary") and not a.get("is_expired")
+                and a.get("status") in ("VERIFIED", "EXECUTED", "MITIGATION_APPLIED", "VERIFICATION_PENDING", "APPROVED", "PENDING")
+            ]
 
-            actions = []
-            active_temp = []
-            for ar in act_rows:
-                ad = dict(ar)
-                is_exp, rem, exp_iso = compute_action_expiry(ad)
-                ad["is_expired"] = is_exp
-                ad["time_remaining_seconds"] = rem
-                ad["expires_at"] = exp_iso
-                ad["is_temporary"] = bool(ad.get("timeout_seconds") and int(ad["timeout_seconds"]) > 0)
-                actions.append(ad)
-                if ad["is_temporary"] and not is_exp and ad.get("status") in ("VERIFIED", "EXECUTED", "MITIGATION_APPLIED", "VERIFICATION_PENDING", "APPROVED", "PENDING"):
-                    active_temp.append(ad)
-
-            inc["response_actions"] = actions
-            inc["latest_action"] = actions[0] if actions else None
+            inc["response_actions"] = matched_actions
+            inc["latest_action"] = matched_actions[0] if matched_actions else None
             inc["active_temporary_controls"] = active_temp
 
-            def_st, primary_act = resolve_incident_defense_status(inc, actions)
+            def_st, primary_act = resolve_incident_defense_status(inc, matched_actions)
             inc["defense_status"] = def_st
 
             incidents.append(inc)
 
-    return jsonify(status="success", count=len(incidents), incidents=incidents)
+    return jsonify(
+        status="success",
+        count=len(incidents),
+        total_matching=total_matching,
+        time_range=resolved_range,
+        from_time=from_iso,
+        to_time=to_iso,
+        incidents=incidents
+    )
 
 @app.get("/api/soc/incidents/<int:incident_id>")
 @auth("analyst")
 def get_incident_details(incident_id):
+    safe_update_expired_controls(min_interval=2.0)
     with db() as c:
-        check_and_update_expired_controls(c)
         inc_row = c.execute("SELECT * FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
         if not inc_row:
             return jsonify(error="Incident not found"), 404
@@ -2944,14 +3684,60 @@ def list_alerts():
     method_filter = request.args.get("detection_method", "").lower().strip()
     status_filter = request.args.get("status", "").lower().strip()
     mitre_filter = request.args.get("mitre_id", "").upper().strip() or request.args.get("technique_id", "").upper().strip()
-    from_time = request.args.get("from_time", "").strip()
-    to_time = request.args.get("to_time", "").strip()
+    time_range = request.args.get("time_range", "").strip().lower()
+    from_time_arg = request.args.get("from_time", "").strip()
+    to_time_arg = request.args.get("to_time", "").strip()
     search_q = request.args.get("search", "").strip()
     limit = min(int(request.args.get("limit", 100)), 500)
     offset = max(0, int(request.args.get("offset", 0)))
 
-    query = """
+    from_iso, to_iso, resolved_range = parse_time_range(time_range, from_time_arg, to_time_arg)
+
+    base_from = """
+        FROM alerts a
+        LEFT JOIN incidents i ON a.incident_id = i.incident_id
+        WHERE 1=1
+    """
+    where_clauses = []
+    params = []
+
+    if severity_filter and severity_filter != "all":
+        where_clauses.append("a.severity = ?")
+        params.append(severity_filter)
+    if source_filter:
+        where_clauses.append("a.source_ip = ?")
+        params.append(source_filter)
+    if sig_filter and sig_filter != "ALL":
+        where_clauses.append("a.signature = ?")
+        params.append(sig_filter)
+    if class_filter and class_filter != "all":
+        where_clauses.append("a.classification_type = ?")
+        params.append(class_filter)
+    if method_filter and method_filter != "all":
+        where_clauses.append("a.detection_method = ?")
+        params.append(method_filter)
+    if status_filter and status_filter != "all":
+        where_clauses.append("a.status = ?")
+        params.append(status_filter)
+    if mitre_filter and mitre_filter != "ALL":
+        where_clauses.append("a.mitre_id = ?")
+        params.append(mitre_filter)
+    if from_iso:
+        where_clauses.append("a.timestamp >= ?")
+        params.append(from_iso)
+    if to_iso:
+        where_clauses.append("a.timestamp <= ?")
+        params.append(to_iso)
+    if search_q:
+        where_clauses.append("(a.source_ip LIKE ? OR a.signature LIKE ? OR a.message LIKE ? OR a.requested_path LIKE ? OR a.detection_reason LIKE ?)")
+        pattern = f"%{search_q}%"
+        params.extend([pattern, pattern, pattern, pattern, pattern])
+
+    where_str = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
+
+    select_cols = """
         SELECT a.id, a.event_id, a.source_ip, a.signature, a.severity, a.timestamp,
+               a.ingested_at,
                a.message, a.mitre_id, a.incident_id, a.http_method, a.requested_path,
                a.response_status, a.detection_reason,
                a.metadata_json, a.destination_ip, a.destination_port, a.protocol,
@@ -2959,48 +3745,16 @@ def list_alerts():
                a.model_name, a.model_version, a.status, a.analyst_disposition,
                a.measurement_window_seconds, a.threshold_value, a.observed_value,
                i.title AS incident_title, i.status AS incident_status, i.defense_status AS incident_defense_status
-        FROM alerts a
-        LEFT JOIN incidents i ON a.incident_id = i.incident_id
-        WHERE 1=1
     """
-    params = []
-    if severity_filter and severity_filter != "all":
-        query += " AND a.severity = ?"
-        params.append(severity_filter)
-    if source_filter:
-        query += " AND a.source_ip = ?"
-        params.append(source_filter)
-    if sig_filter and sig_filter != "ALL":
-        query += " AND a.signature = ?"
-        params.append(sig_filter)
-    if class_filter and class_filter != "all":
-        query += " AND a.classification_type = ?"
-        params.append(class_filter)
-    if method_filter and method_filter != "all":
-        query += " AND a.detection_method = ?"
-        params.append(method_filter)
-    if status_filter and status_filter != "all":
-        query += " AND a.status = ?"
-        params.append(status_filter)
-    if mitre_filter and mitre_filter != "ALL":
-        query += " AND a.mitre_id = ?"
-        params.append(mitre_filter)
-    if from_time:
-        query += " AND a.timestamp >= ?"
-        params.append(from_time)
-    if to_time:
-        query += " AND a.timestamp <= ?"
-        params.append(to_time)
-    if search_q:
-        query += " AND (a.source_ip LIKE ? OR a.signature LIKE ? OR a.message LIKE ? OR a.requested_path LIKE ? OR a.detection_reason LIKE ?)"
-        pattern = f"%{search_q}%"
-        params.extend([pattern, pattern, pattern, pattern, pattern])
+    full_query = select_cols + base_from + where_str + " ORDER BY a.id DESC LIMIT ? OFFSET ?"
+    count_query = "SELECT COUNT(*) " + base_from + where_str
 
-    query += " ORDER BY a.id DESC LIMIT ? OFFSET ?"
-    params.extend([limit, offset])
+    exec_params = list(params)
+    exec_params.extend([limit, offset])
 
     with db() as c:
-        rows = c.execute(query, params).fetchall()
+        total_matching = c.execute(count_query, params).fetchone()[0]
+        rows = c.execute(full_query, exec_params).fetchall()
         alerts = []
         for r in rows:
             ad = dict(r)
@@ -3012,6 +3766,7 @@ def list_alerts():
             ad["classification_type"] = ad.get("classification_type") or "known_attack"
             ad["detection_method"] = ad.get("detection_method") or "rule"
             ad["status"] = ad.get("status") or "new"
+            ad["ingested_at"] = ad.get("ingested_at") or ad.get("timestamp")
             if ad.get("metadata_json"):
                 try:
                     ad["metadata"] = json.loads(ad["metadata_json"])
@@ -3021,7 +3776,17 @@ def list_alerts():
                 ad["metadata"] = {}
             alerts.append(ad)
 
-    return jsonify(status="success", count=len(alerts), alerts=alerts)
+    return jsonify(
+        status="success",
+        count=len(alerts),
+        total_matching=total_matching,
+        time_range=resolved_range,
+        from_time=from_iso,
+        to_time=to_iso,
+        limit=limit,
+        offset=offset,
+        alerts=alerts
+    )
 
 @app.get("/api/soc/alerts/<identifier>")
 @auth("analyst")
@@ -3293,6 +4058,137 @@ def create_report():
             """, (incident_id, now(), f"Generated report #{report_id}: '{title}' ({report_type})."))
 
     return jsonify(status="success", report_id=report_id, message="Report generated and saved successfully"), 201
+
+# ---------------------------------------------------------------------------
+# DevSecOps Gatekeeper Scoring Endpoints (Module 2)
+# ---------------------------------------------------------------------------
+
+@app.post("/api/gatekeeper/audit-eval")
+def gatekeeper_audit_eval():
+    """
+    DevSecOps Gatekeeper scoring endpoint.
+    Calculates readiness score: (mitigated_count / total_probes) * 100 - (unhandled_errors * 20).
+    Status is PASSED if score >= 80, else BLOCKED.
+    Stores record in preflight_audits table and returns { "score": score, "status": status }.
+    """
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        return jsonify(error="JSON object body required"), 400
+
+    run_id = str(d.get("run_id") or "").strip()
+    if not run_id:
+        return jsonify(error="Missing required field 'run_id'"), 400
+
+    try:
+        total_probes = int(d.get("total_probes", 0))
+        mitigated_count = int(d.get("mitigated_count", 0))
+        unhandled_errors = int(d.get("unhandled_errors", 0))
+    except (ValueError, TypeError):
+        return jsonify(error="Fields 'total_probes', 'mitigated_count', and 'unhandled_errors' must be integers"), 400
+
+    if total_probes < 0 or mitigated_count < 0 or unhandled_errors < 0:
+        return jsonify(error="Probe and error counts must be non-negative integers"), 400
+
+    if total_probes > 0:
+        raw_score = (mitigated_count / total_probes) * 100.0 - (unhandled_errors * 20.0)
+    else:
+        raw_score = 0.0 - (unhandled_errors * 20.0)
+
+    score = int(round(raw_score))
+    status = "PASSED" if score >= 80 else "BLOCKED"
+
+    summary_data = {
+        "run_id": run_id,
+        "total_probes": total_probes,
+        "mitigated_count": mitigated_count,
+        "unhandled_errors": unhandled_errors,
+        "score": score,
+        "status": status,
+    }
+    summary_json = json.dumps(summary_data)
+
+    with db(write=True) as c:
+        cur = c.execute(
+            "INSERT INTO preflight_audits (run_id, score, status, summary_json) VALUES (?, ?, ?, ?)",
+            (run_id, score, status, summary_json)
+        )
+        audit_id = cur.lastrowid
+
+    return jsonify(
+        score=score,
+        status=status,
+        run_id=run_id,
+        audit_id=audit_id,
+        summary=summary_data
+    ), 200
+
+@app.get("/api/gatekeeper/latest-report")
+def gatekeeper_latest_report():
+    """
+    Return the most recent DevSecOps preflight audit record for the dashboard UI.
+    """
+    with db() as c:
+        row = c.execute(
+            "SELECT id, run_id, score, status, summary_json, timestamp FROM preflight_audits ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if not row:
+            return jsonify(
+                status="no_reports",
+                report=None,
+                message="No preflight audit records found"
+            ), 200
+
+        rec = dict(row)
+        summary = {}
+        if rec.get("summary_json"):
+            try:
+                summary = json.loads(rec["summary_json"])
+            except Exception:
+                summary = {}
+        rec["summary"] = summary
+
+        # Return the audit record directly, including run_id, score, status, timestamp, summary, and report object
+        return jsonify({
+            **rec,
+            "report": rec
+        }), 200
+
+# ---------------------------------------------------------------------------
+# Defensive Error Handlers (Zero Information Disclosure)
+# ---------------------------------------------------------------------------
+
+@app.errorhandler(400)
+def handle_bad_request(e):
+    return jsonify(error="Bad Request"), 400
+
+@app.errorhandler(401)
+def handle_unauthorized(e):
+    return jsonify(error="Unauthorized"), 401
+
+@app.errorhandler(403)
+def handle_forbidden(e):
+    return jsonify(error="Forbidden"), 403
+
+@app.errorhandler(404)
+def handle_not_found(e):
+    return jsonify(error="Not Found"), 404
+
+@app.errorhandler(405)
+def handle_method_not_allowed(e):
+    return jsonify(error="Method Not Allowed"), 405
+
+@app.errorhandler(429)
+def handle_rate_limited(e):
+    resp = jsonify(error="Rate limit exceeded. Please throttle requests.")
+    retry_after = getattr(e, "description", None)
+    if retry_after and str(retry_after).isdigit():
+        resp.headers["Retry-After"] = str(retry_after)
+    return resp, 429
+
+@app.errorhandler(500)
+def handle_internal_server_error(e):
+    app.logger.error(f"Internal server error on {request.method} {request.path}: {type(e).__name__}")
+    return jsonify(error="Internal Server Error"), 500
 
 if __name__ == "__main__":
     init_db()

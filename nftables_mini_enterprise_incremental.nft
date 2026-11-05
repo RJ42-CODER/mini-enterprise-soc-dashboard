@@ -1,0 +1,40 @@
+# Mini Enterprise CN-Server Safe Incremental Firewall Configuration
+# Applies table inet mini_enterprise without flushing the entire ruleset.
+# Test: sudo nft -c -f nftables_mini_enterprise_incremental.nft
+
+add table inet mini_enterprise
+add set inet mini_enterprise blocked_ips { type ipv4_addr; flags timeout; }
+add chain inet mini_enterprise input { type filter hook input priority filter; policy drop; }
+add rule inet mini_enterprise input ip saddr @blocked_ips counter drop
+add rule inet mini_enterprise input iifname "lo" accept
+add rule inet mini_enterprise input ct state invalid counter drop
+add rule inet mini_enterprise input ct state established,related accept
+
+# Scan flag combinations
+add rule inet mini_enterprise input tcp flags & (fin | syn) == (fin | syn) counter drop
+add rule inet mini_enterprise input tcp flags & (fin | psh | urg) == (fin | psh | urg) counter drop
+add rule inet mini_enterprise input tcp flags & (fin | syn | rst | psh | ack | urg) == 0 counter drop
+
+# ICMP rate limiting
+add rule inet mini_enterprise input ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem, echo-request } limit rate 10/second burst 20 packets accept
+add rule inet mini_enterprise input ip6 nexthdr icmpv6 icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } limit rate 20/second burst 40 packets accept
+
+# Rate-limited SSH management
+add rule inet mini_enterprise input tcp dport 22 ct state new limit rate 6/minute burst 4 packets accept
+
+# Portal application ports
+add rule inet mini_enterprise input tcp dport { 80, 8080, 443 } ct state new limit rate 100/second burst 200 packets accept
+
+# SOC Dashboard VM (192.168.31.73) management access
+add rule inet mini_enterprise input ip saddr 192.168.31.73 ct state new accept
+
+# Default counter drop
+add rule inet mini_enterprise input counter drop
+
+# Forward and Output chains
+add chain inet mini_enterprise forward { type filter hook forward priority filter; policy drop; }
+add rule inet mini_enterprise forward ct state invalid counter drop
+add rule inet mini_enterprise forward ct state established,related accept
+add rule inet mini_enterprise forward counter drop
+
+add chain inet mini_enterprise output { type filter hook output priority filter; policy accept; }

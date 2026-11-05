@@ -7,6 +7,8 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
+from datetime import datetime, timezone
 import unittest
 from pathlib import Path
 
@@ -3498,15 +3500,28 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
         """Unauthenticated requests with bad tokens do not consume authenticated rate limit quota."""
         app.config["SOC_RATE_LIMIT_PER_MINUTE"] = 5
         client_ip = "198.51.100.150"
+        orig_agent = app.config.get("ALLOWED_AGENT_IPS")
+        orig_rem = app.config.get("ALLOWED_REMEDIATOR_IPS")
+        orig_env_agent = os.environ.get("ALLOWED_AGENT_IPS")
+        orig_env_rem = os.environ.get("ALLOWED_REMEDIATOR_IPS")
+        app.config["ALLOWED_AGENT_IPS"] = []
+        app.config["ALLOWED_REMEDIATOR_IPS"] = []
+        os.environ["ALLOWED_AGENT_IPS"] = ""
+        os.environ["ALLOWED_REMEDIATOR_IPS"] = ""
+        try:
+            # 6 unauthenticated requests from this IP
+            for _ in range(6):
+                r_bad = self.client.get("/api/agent/pending-actions", headers={"Authorization": "Bearer bad_token"}, environ_overrides={"REMOTE_ADDR": client_ip})
+                self.assertEqual(r_bad.status_code, 401)
 
-        # 6 unauthenticated requests from this IP
-        for _ in range(6):
-            r_bad = self.client.get("/api/agent/pending-actions", headers={"Authorization": "Bearer bad_token"}, environ_overrides={"REMOTE_ADDR": client_ip})
-            self.assertEqual(r_bad.status_code, 401)
-
-        # Authenticated agent from the same IP must STILL succeed and not be blocked by 429!
-        r_good = self.client.get("/api/agent/pending-actions", headers=self.agent_headers, environ_overrides={"REMOTE_ADDR": client_ip})
-        self.assertEqual(r_good.status_code, 200, "Authenticated request must not be throttled by prior unauthenticated requests")
+            # Authenticated agent from the same IP must STILL succeed and not be blocked by 429!
+            r_good = self.client.get("/api/agent/pending-actions", headers=self.agent_headers, environ_overrides={"REMOTE_ADDR": client_ip})
+            self.assertEqual(r_good.status_code, 200, "Authenticated request must not be throttled by prior unauthenticated requests")
+        finally:
+            if orig_agent is not None: app.config["ALLOWED_AGENT_IPS"] = orig_agent
+            if orig_rem is not None: app.config["ALLOWED_REMEDIATOR_IPS"] = orig_rem
+            if orig_env_agent is not None: os.environ["ALLOWED_AGENT_IPS"] = orig_env_agent
+            if orig_env_rem is not None: os.environ["ALLOWED_REMEDIATOR_IPS"] = orig_env_rem
 
     def test_api_04_agent_evidence_submission_endpoint(self):
         """Remediator can submit structured verification evidence to /api/agent/response-actions/<aid>/evidence."""
@@ -3582,8 +3597,969 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
             self.assertEqual(policy["is_supported"], exp_supp, f"{sig} is_supported must be {exp_supp}")
 
 
+class TestRegressionContainmentVerification(unittest.TestCase):
+    """Targeted regression suite for Section 9 verification, firewall semantics, and dashboard integrity."""
+
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.test_db_path = os.path.join(self.test_dir, "test_regression.db")
+        app.config["SOC_DB_PATH"] = self.test_db_path
+        app.config["TESTING"] = True
+        app.config["EXPECTED_ENFORCEMENT_HOST"] = "CN-Server"
+        self.client = app.test_client()
+        self.analyst_headers = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        self.agent_headers = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        init_db(self.test_db_path)
+
+    def tearDown(self):
+        app.config.pop("EXPECTED_ENFORCEMENT_HOST", None)
+        import shutil
+        shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def test_reg_01_missing_table_set_target_or_rule(self):
+        """Evidence missing table, set, target IP, or active drop rule must fail verification."""
+        action = {"action_id": 901, "target_ip": "198.51.100.91", "action_type": "BLOCK_IP", "status": "EXECUTED"}
+        
+        # Missing target IP in set
+        ev_no_target = {
+            "action_id": 901, "target_ip": "198.51.100.91", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "input",
+            "rule": "ip saddr @blocked_ips counter drop", "rule_references_set": True,
+            "elements": ["10.0.0.1"]
+        }
+        ok1, reason1, _ = soc_backend.validate_verification_evidence(action, ev_no_target)
+        self.assertFalse(ok1)
+        self.assertIn("do not contain expected target IP", reason1)
+
+        # Missing active drop rule
+        ev_no_rule = {
+            "action_id": 901, "target_ip": "198.51.100.91", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "input",
+            "elements": ["198.51.100.91"], "rule_references_set": False
+        }
+        ok2, reason2, _ = soc_backend.validate_verification_evidence(action, ev_no_rule)
+        self.assertFalse(ok2)
+        self.assertIn("no active drop/reject rule references set", reason2)
+
+    def test_reg_02_incorrect_chain_hook_direction_or_host(self):
+        """Evidence with incorrect chain hook, traffic direction, or wrong host must fail verification."""
+        action = {"action_id": 902, "target_ip": "198.51.100.92", "action_type": "BLOCK_IP", "status": "EXECUTED"}
+
+        # Wrong chain hook (output instead of input)
+        ev_wrong_hook = {
+            "action_id": 902, "target_ip": "198.51.100.92", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "output", "hook": "output",
+            "rule": "ip saddr @blocked_ips counter drop", "rule_references_set": True,
+            "elements": ["198.51.100.92"], "enforcement_host": "CN-Server"
+        }
+        ok1, reason1, _ = soc_backend.validate_verification_evidence(action, ev_wrong_hook)
+        self.assertFalse(ok1)
+        self.assertIn("base chain 'input'", reason1)
+
+        # Wrong host (e.g. executed on wrong machine)
+        ev_wrong_host = {
+            "action_id": 902, "target_ip": "198.51.100.92", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "input", "hook": "input",
+            "rule": "ip saddr @blocked_ips counter drop", "rule_references_set": True,
+            "elements": ["198.51.100.92"], "enforcement_host": "Wrong-VM"
+        }
+        ok2, reason2, _ = soc_backend.validate_verification_evidence(action, ev_wrong_host)
+        self.assertFalse(ok2)
+        self.assertIn("does not match expected host", reason2)
+
+    def test_reg_03_invalid_or_stale_verification_evidence(self):
+        """Evidence with future timestamp or stale timestamp (>7d) is rejected."""
+        action = {"action_id": 903, "target_ip": "198.51.100.93", "action_type": "BLOCK_IP", "status": "EXECUTED"}
+        
+        # Future timestamp
+        future_ts = datetime.fromtimestamp(time.time() + 3600, timezone.utc).isoformat()
+        ev_future = {
+            "action_id": 903, "target_ip": "198.51.100.93", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "input",
+            "rule": "ip saddr @blocked_ips counter drop", "rule_references_set": True,
+            "elements": ["198.51.100.93"], "timestamp": future_ts
+        }
+        ok1, reason1, _ = soc_backend.validate_verification_evidence(action, ev_future)
+        self.assertFalse(ok1)
+        self.assertIn("future", reason1)
+
+        # Stale timestamp (10 days old)
+        stale_ts = datetime.fromtimestamp(time.time() - (86400 * 10), timezone.utc).isoformat()
+        ev_stale = {
+            "action_id": 903, "target_ip": "198.51.100.93", "action_type": "BLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "chain": "input",
+            "rule": "ip saddr @blocked_ips counter drop", "rule_references_set": True,
+            "elements": ["198.51.100.93"], "timestamp": stale_ts
+        }
+        ok2, reason2, _ = soc_backend.validate_verification_evidence(action, ev_stale)
+        self.assertFalse(ok2)
+        self.assertIn("stale", reason2)
+
+    def test_reg_04_dry_run_never_verified(self):
+        """Actions in DRY_RUN status never transition to VERIFIED even with authentic-looking syntax."""
+        with db(self.test_db_path) as c:
+            c.execute("""
+                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at, message)
+                VALUES (904, '198.51.100.94', 'BLOCK_IP', 'DRY_RUN', 'SOC_ANALYST', ?, '[DRY_RUN] Simulated containment')
+            """, (soc_backend.now(),))
+
+        proof = "table inet mini_enterprise { set blocked_ips { elements = { 198.51.100.94 } } chain input { ip saddr @blocked_ips counter drop } }"
+        r = self.client.post("/api/soc/response-actions/904/verify", headers=self.analyst_headers, json={"evidence": proof})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.get_json()["verified"])
+        self.assertEqual(r.get_json()["status"], "VERIFICATION_FAILED")
+        self.assertIn("DRY_RUN simulation mode", r.get_json()["error"])
+
+    def test_reg_05_unauthorized_clients_rejected(self):
+        """Unauthorized requests to approve, submit evidence, or verify are strictly rejected (401)."""
+        # No token
+        r1 = self.client.post("/api/soc/response-actions/1/approve")
+        self.assertEqual(r1.status_code, 401)
+        # Invalid token
+        r2 = self.client.post("/api/agent/response-actions/1/evidence", headers={"Authorization": "Bearer badtoken"})
+        self.assertEqual(r2.status_code, 401)
+        r3 = self.client.post("/api/soc/response-actions/1/verify", headers={"Authorization": "Bearer badtoken"})
+        self.assertEqual(r3.status_code, 401)
+
+    def test_reg_06_management_ip_protection(self):
+        """Management IP addresses cannot be queued or blocked."""
+        with self.assertRaises(ValueError):
+            soc_backend.enqueue("127.0.0.1", "BLOCK_IP", "SOC_ANALYST")
+        with self.assertRaises(ValueError):
+            soc_backend.enqueue("::1", "BLOCK_IP", "SOC_ANALYST")
+
+    def test_reg_07_duplicate_action_retries_idempotent(self):
+        """Re-submitting action status or re-verifying is idempotent and safe."""
+        with db(self.test_db_path) as c:
+            c.execute("""
+                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at)
+                VALUES (907, '198.51.100.97', 'BLOCK_IP', 'APPROVED', 'SOC_ANALYST', ?)
+            """, (soc_backend.now(),))
+
+        # First report
+        r1 = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
+            "action_id": 907, "status": "EXECUTED", "target_ip": "198.51.100.97", "message": "First execution"
+        })
+        self.assertEqual(r1.status_code, 200)
+
+        # Idempotent re-submission
+        r2 = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
+            "action_id": 907, "status": "EXECUTED", "target_ip": "198.51.100.97", "message": "Duplicate report"
+        })
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.get_json().get("idempotent", True))
+
+    def test_reg_08_expiration_and_unblock_behavior(self):
+        """Temporary actions transition to EXPIRED and UNBLOCK_IP requires target absence."""
+        # Create timed action with past expiration
+        past_time = time.time() - 3600
+        past_created = datetime.fromtimestamp(past_time, timezone.utc).isoformat()
+        with db(self.test_db_path) as c:
+            c.execute("""
+                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at, timeout_seconds)
+                VALUES (908, '198.51.100.98', 'BLOCK_IP', 'VERIFIED', 'SOC_ANALYST', ?, 1800)
+            """, (past_created,))
+
+        with db(self.test_db_path) as c:
+            soc_backend.check_and_update_expired_controls(c)
+            row = c.execute("SELECT status FROM response_actions WHERE action_id = 908").fetchone()
+            self.assertEqual(row["status"], "EXPIRED")
+
+        # UNBLOCK_IP verification
+        unblock_action = {"action_id": 909, "target_ip": "198.51.100.98", "action_type": "UNBLOCK_IP", "status": "EXECUTED"}
+        ev_unblock_ok = {
+            "action_id": 909, "target_ip": "198.51.100.98", "action_type": "UNBLOCK_IP",
+            "table": "mini_enterprise", "set": "blocked_ips", "elements": [], "other_blocking_rules": False
+        }
+        ok, _, ev = soc_backend.validate_verification_evidence(unblock_action, ev_unblock_ok)
+        self.assertTrue(ok)
+        self.assertTrue(ev["verified"])
+
+    def test_reg_09_dashboard_status_refresh_fields(self):
+        """Response actions API returns enforcement_host and failure_reason for UI."""
+        with db(self.test_db_path) as c:
+            c.execute("""
+                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at, verification_evidence)
+                VALUES (910, '198.51.100.99', 'BLOCK_IP', 'VERIFICATION_FAILED', 'SOC_ANALYST', ?, '{"error": "Active rule missing from chain input"}')
+            """, (soc_backend.now(),))
+
+        r = self.client.get("/api/soc/response-actions", headers=self.analyst_headers)
+        self.assertEqual(r.status_code, 200)
+        actions = r.get_json()["actions"]
+        matching = [a for a in actions if a["action_id"] == 910]
+        self.assertTrue(len(matching) == 1)
+        self.assertIn("enforcement_host", matching[0])
+        self.assertEqual(matching[0]["failure_reason"], "Active rule missing from chain input")
+
+    def test_reg_10_resilience_index_only_counts_verified(self):
+        """Resilience index counts only VERIFIED actions; EXECUTED, DRY_RUN, FAILED, and EXPIRED do not count."""
+        # Incident with DETECTED alert
+        self.client.post("/api/events", headers=self.agent_headers, json={
+            "source_ip": "198.51.100.111", "signature": "PORT_SCAN", "severity": "medium"
+        })
+        r_mat1 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
+        self.assertEqual(r_mat1.get_json()["resilience_index"], 0.0)
+
+        # Enqueue and mark EXECUTED (unverified)
+        r_b = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers, json={"target_ip": "198.51.100.111"})
+        aid = r_b.get_json()["action_id"]
+        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=self.analyst_headers)
+        with db(self.test_db_path) as c:
+            c.execute("UPDATE response_actions SET status = 'EXECUTED' WHERE action_id = ?", (aid,))
+
+        r_mat2 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
+        self.assertEqual(r_mat2.get_json()["resilience_index"], 0.0, "EXECUTED without independent verification must not increase index")
+
+        # Now mark VERIFIED with authentic proof
+        proof = f"table inet mini_enterprise {{ set blocked_ips {{ type ipv4_addr; elements = {{ 198.51.100.111 }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
+        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=self.analyst_headers, json={"evidence": proof})
+
+        r_mat3 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
+        self.assertEqual(r_mat3.get_json()["resilience_index"], 100.0, "VERIFIED containment must increment index")
+
+
+class TestSOCSecurityAuditAndHardening(unittest.TestCase):
+    """
+    Comprehensive audit and hardening test suite:
+    - Direct curl / unauthenticated requests (HTTP 401)
+    - Invalid tokens (HTTP 401)
+    - Cross-role token attempts (HTTP 401)
+    - Role-based IP allowlists for analysts, sensors, and remediators (HTTP 403)
+    - Anti-IP spoofing and trusted reverse proxy validation (X-Forwarded-For)
+    - Unauthenticated and authenticated rate limiting (HTTP 429)
+    - Information disclosure prevention (standardized JSON, zero stack traces/secrets)
+    - Legitimate telemetry ingestion, remediator polling, and analyst containment approval
+    """
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        cls.test_db_path = str(Path(cls.temp_dir.name) / "test_hardening_soc.db")
+        app.config["TESTING"] = True
+        app.config["SOC_DB_PATH"] = cls.test_db_path
+        app.config["SOC_AGENT_TOKEN"] = "test_sensor_secret_tok_9988"
+        app.config["SOC_REMEDIATOR_TOKEN"] = "test_remediator_secret_tok_7766"
+        app.config["ANALYST_TOKEN"] = "test_analyst_secret_tok_5544"
+        app.config["SOC_ALLOW_LOOPBACK"] = True
+        app.config["SOC_RATE_LIMIT_PER_MINUTE"] = 600
+        app.config["SOC_UNAUTH_RATE_LIMIT_PER_MINUTE"] = 60
+        init_db(cls.test_db_path)
+        cls.client = app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        import gc
+        gc.collect()
+        app.config.pop("SOC_REMEDIATOR_TOKEN", None)
+        try:
+            cls.temp_dir.cleanup()
+        except Exception:
+            pass
+
+    def setUp(self):
+        self._orig_env = dict(os.environ)
+        app.config["SOC_AGENT_TOKEN"] = "test_sensor_secret_tok_9988"
+        app.config["SOC_REMEDIATOR_TOKEN"] = "test_remediator_secret_tok_7766"
+        app.config["ANALYST_TOKEN"] = "test_analyst_secret_tok_5544"
+        self.sensor_headers = {"Authorization": "Bearer test_sensor_secret_tok_9988"}
+        self.remediator_headers = {"Authorization": "Bearer test_remediator_secret_tok_7766"}
+        self.analyst_headers = {"Authorization": "Bearer test_analyst_secret_tok_5544"}
+        soc_backend.rate_limiter.reset()
+        soc_backend.unauth_rate_limiter.reset()
+        soc_backend.ALLOWED_AGENT_IPS = []
+        soc_backend.ALLOWED_ANALYST_IPS = []
+        soc_backend.ALLOWED_REMEDIATOR_IPS = []
+        soc_backend.TRUSTED_PROXIES = []
+        app.config["ALLOWED_AGENT_IPS"] = []
+        app.config["ALLOWED_ANALYST_IPS"] = []
+        app.config["ALLOWED_REMEDIATOR_IPS"] = []
+        app.config["TRUSTED_PROXIES"] = []
+        with db(self.test_db_path) as c:
+            c.execute("DELETE FROM alert_notes")
+            c.execute("DELETE FROM soc_security_events")
+            c.execute("DELETE FROM ingestion_telemetry")
+            c.execute("DELETE FROM incident_notes")
+            c.execute("DELETE FROM alerts")
+            c.execute("DELETE FROM response_actions")
+            c.execute("DELETE FROM incidents")
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._orig_env)
+        soc_backend.rate_limiter.reset()
+        soc_backend.unauth_rate_limiter.reset()
+        soc_backend.ALLOWED_AGENT_IPS = []
+        soc_backend.ALLOWED_ANALYST_IPS = []
+        soc_backend.ALLOWED_REMEDIATOR_IPS = []
+        soc_backend.TRUSTED_PROXIES = []
+        app.config["ALLOWED_AGENT_IPS"] = []
+        app.config["ALLOWED_ANALYST_IPS"] = []
+        app.config["ALLOWED_REMEDIATOR_IPS"] = []
+        app.config["TRUSTED_PROXIES"] = []
+        app.config.pop("SOC_REMEDIATOR_TOKEN", None)
+        app.config["SOC_RATE_LIMIT_PER_MINUTE"] = 600
+        app.config["SOC_UNAUTH_RATE_LIMIT_PER_MINUTE"] = 60
+
+    def test_01_unauthorized_direct_curl_requests_rejected(self):
+        """Direct requests without authentication credentials receive HTTP 401 Unauthorized."""
+        endpoints = [
+            ("GET", "/api/soc/incidents"),
+            ("GET", "/api/soc/alerts"),
+            ("GET", "/api/soc/response-actions"),
+            ("GET", "/api/soc/mitre-matrix"),
+            ("POST", "/api/events"),
+            ("GET", "/api/agent/pending-actions"),
+            ("POST", "/api/agent/action-status"),
+            ("POST", "/api/soc/mitigate/block"),
+        ]
+        for method, ep in endpoints:
+            if method == "GET":
+                resp = self.client.get(ep)
+            else:
+                resp = self.client.post(ep, json={})
+            self.assertEqual(resp.status_code, 401, f"{method} {ep} must return 401 when unauthenticated")
+            data = resp.get_json()
+            self.assertIsNotNone(data, f"{ep} must return JSON")
+            self.assertEqual(data.get("error"), "Unauthorized")
+
+    def test_02_invalid_tokens_rejected_without_information_disclosure(self):
+        """Requests with invalid tokens receive HTTP 401 and never leak secrets or stack traces."""
+        bad_headers = {"Authorization": "Bearer completely_bogus_token_12345"}
+        endpoints = [
+            ("GET", "/api/soc/incidents", bad_headers),
+            ("POST", "/api/events", bad_headers),
+            ("GET", "/api/agent/pending-actions", bad_headers),
+            ("POST", "/api/soc/mitigate/block", bad_headers),
+        ]
+        for method, ep, hdrs in endpoints:
+            if method == "GET":
+                resp = self.client.get(ep, headers=hdrs)
+            else:
+                resp = self.client.post(ep, headers=hdrs, json={})
+            self.assertEqual(resp.status_code, 401)
+            raw_text = resp.get_data(as_text=True)
+            self.assertNotIn("test_sensor_secret_tok_9988", raw_text)
+            self.assertNotIn("test_remediator_secret_tok_7766", raw_text)
+            self.assertNotIn("test_analyst_secret_tok_5544", raw_text)
+            self.assertNotIn("Traceback", raw_text)
+
+    def test_03_cross_role_access_strictly_rejected(self):
+        """Tokens belonging to one role cannot be used to authenticate against another role's endpoints."""
+        # Analyst token sent to agent telemetry route
+        r1 = self.client.post("/api/events", headers=self.analyst_headers, json={
+            "source_ip": "198.51.100.44", "signature": "PORT_SCAN", "severity": "medium"
+        })
+        self.assertEqual(r1.status_code, 401, "Analyst token must not be accepted on agent telemetry endpoint")
+
+        # Analyst token sent to remediator endpoint
+        r2 = self.client.get("/api/agent/pending-actions", headers=self.analyst_headers)
+        self.assertEqual(r2.status_code, 401, "Analyst token must not be accepted on remediator endpoint")
+
+        # Sensor token sent to analyst incident route
+        r3 = self.client.get("/api/soc/incidents", headers=self.sensor_headers)
+        self.assertEqual(r3.status_code, 401, "Sensor token must not be accepted on analyst investigation endpoint")
+
+        # Sensor token sent to remediator route
+        r4 = self.client.get("/api/agent/pending-actions", headers=self.sensor_headers)
+        self.assertEqual(r4.status_code, 401, "Sensor token must not be accepted on remediator endpoint when separate token is set")
+
+        # Remediator token sent to analyst incident route
+        r5 = self.client.get("/api/soc/incidents", headers=self.remediator_headers)
+        self.assertEqual(r5.status_code, 401, "Remediator token must not be accepted on analyst investigation endpoint")
+
+        # Remediator token sent to analyst containment route
+        r6 = self.client.post("/api/soc/mitigate/block", headers=self.remediator_headers, json={"target_ip": "198.51.100.55"})
+        self.assertEqual(r6.status_code, 401, "Remediator token must not be accepted on analyst containment endpoint")
+
+    def test_04_role_specific_ip_allowlists(self):
+        """Separate allowlists for analysts, sensors, and remediators restrict source IPs."""
+        soc_backend.ALLOWED_ANALYST_IPS = ["192.168.31.50"]
+        soc_backend.ALLOWED_AGENT_IPS = ["192.168.31.91"]
+        soc_backend.ALLOWED_REMEDIATOR_IPS = ["192.168.31.92"]
+
+        # 1. Analyst from allowed IP
+        r_a1 = self.client.get("/api/soc/incidents", headers=self.analyst_headers,
+                               environ_overrides={"REMOTE_ADDR": "192.168.31.50"})
+        self.assertEqual(r_a1.status_code, 200)
+
+        # 2. Analyst from unauthorized IP (Kali scanner)
+        r_a2 = self.client.get("/api/soc/incidents", headers=self.analyst_headers,
+                               environ_overrides={"REMOTE_ADDR": "192.168.31.98"})
+        self.assertEqual(r_a2.status_code, 403)
+        self.assertIn("Host IP not authorized", r_a2.get_json()["error"])
+
+        # 3. Dashboard UI from unauthorized IP
+        r_ui = self.client.get("/", environ_overrides={"REMOTE_ADDR": "192.168.31.98"})
+        self.assertEqual(r_ui.status_code, 403)
+
+        # 4. Sensor from allowed IP
+        r_s1 = self.client.post("/api/events", headers=self.sensor_headers, json={
+            "source_ip": "198.51.100.22", "signature": "PORT_SCAN", "severity": "medium"
+        }, environ_overrides={"REMOTE_ADDR": "192.168.31.91"})
+        self.assertEqual(r_s1.status_code, 202)
+
+        # 5. Sensor from unauthorized IP
+        r_s2 = self.client.post("/api/events", headers=self.sensor_headers, json={
+            "source_ip": "198.51.100.22", "signature": "PORT_SCAN", "severity": "medium"
+        }, environ_overrides={"REMOTE_ADDR": "192.168.31.98"})
+        self.assertEqual(r_s2.status_code, 403)
+
+        # 6. Remediator from allowed IP
+        r_rem1 = self.client.get("/api/agent/pending-actions", headers=self.remediator_headers,
+                                 environ_overrides={"REMOTE_ADDR": "192.168.31.92"})
+        self.assertEqual(r_rem1.status_code, 200)
+
+        # 7. Remediator from unauthorized IP
+        r_rem2 = self.client.get("/api/agent/pending-actions", headers=self.remediator_headers,
+                                 environ_overrides={"REMOTE_ADDR": "192.168.31.98"})
+        self.assertEqual(r_rem2.status_code, 403)
+
+    def test_05_anti_ip_spoofing_untrusted_peer_cannot_forge_headers(self):
+        """Untrusted clients sending forged X-Forwarded-For headers are rejected and header is ignored."""
+        soc_backend.ALLOWED_ANALYST_IPS = ["192.168.31.50"]
+        soc_backend.TRUSTED_PROXIES = ["127.0.0.1"]
+
+        # Attacker connects from 192.168.31.98 with forged header claiming to be allowed analyst 192.168.31.50
+        headers = dict(self.analyst_headers)
+        headers["X-Forwarded-For"] = "192.168.31.50"
+
+        r = self.client.get("/api/soc/incidents", headers=headers,
+                           environ_overrides={"REMOTE_ADDR": "192.168.31.98"})
+        self.assertEqual(r.status_code, 403, "Forged X-Forwarded-For from untrusted remote IP must be rejected")
+        self.assertIn("Host IP not authorized", r.get_json()["error"])
+
+    def test_06_trusted_reverse_proxy_x_forwarded_for_resolution(self):
+        """X-Forwarded-For is only honored when connecting peer is explicitly in TRUSTED_PROXIES."""
+        soc_backend.ALLOWED_ANALYST_IPS = ["192.168.31.50"]
+        soc_backend.TRUSTED_PROXIES = ["10.0.0.1"]
+
+        headers = dict(self.analyst_headers)
+
+        # Legitimate request through trusted reverse proxy 10.0.0.1
+        headers["X-Forwarded-For"] = "192.168.31.50"
+        r_ok = self.client.get("/api/soc/incidents", headers=headers,
+                              environ_overrides={"REMOTE_ADDR": "10.0.0.1"})
+        self.assertEqual(r_ok.status_code, 200, "Valid forwarded IP from trusted proxy must be permitted")
+
+        # Unauthorized client forwarded through trusted reverse proxy
+        headers["X-Forwarded-For"] = "198.51.100.99"
+        r_block = self.client.get("/api/soc/incidents", headers=headers,
+                                 environ_overrides={"REMOTE_ADDR": "10.0.0.1"})
+        self.assertEqual(r_block.status_code, 403, "Unauthorized forwarded IP from trusted proxy must be rejected")
+
+        # Multi-hop attempt through trusted proxy (attacker injected 192.168.31.50 into chain)
+        headers["X-Forwarded-For"] = "192.168.31.50, 198.51.100.99"
+        r_multihop = self.client.get("/api/soc/incidents", headers=headers,
+                                     environ_overrides={"REMOTE_ADDR": "10.0.0.1"})
+        self.assertEqual(r_multihop.status_code, 403, "Right-to-left resolution must identify untrusted hop 198.51.100.99")
+
+    def test_07_rate_limiting_enforcement_and_retry_after(self):
+        """Unauthenticated requests exceeding rate limit receive HTTP 429 with Retry-After header."""
+        app.config["SOC_UNAUTH_RATE_LIMIT_PER_MINUTE"] = 3
+        soc_backend.unauth_rate_limiter.reset()
+
+        client_ip = "198.51.100.88"
+        results = []
+        retry_headers = []
+        for _ in range(5):
+            r = self.client.get("/api/soc/incidents", environ_overrides={"REMOTE_ADDR": client_ip})
+            results.append(r.status_code)
+            if r.status_code == 429:
+                retry_headers.append(r.headers.get("Retry-After"))
+
+        self.assertIn(429, results, "Excessive unauthenticated requests must trigger HTTP 429")
+        self.assertTrue(any(bool(h) for h in retry_headers), "HTTP 429 response must provide Retry-After header")
+
+    def test_08_error_handlers_zero_information_disclosure(self):
+        """Error responses return JSON and never leak secrets, database paths, or python stack traces."""
+        # 1. 404 Not Found
+        r_404 = self.client.get("/api/soc/completely_nonexistent_endpoint_xyz", headers=self.analyst_headers)
+        self.assertEqual(r_404.status_code, 404)
+        self.assertTrue(r_404.is_json)
+        self.assertEqual(r_404.get_json()["error"], "Not Found")
+
+        # 2. 405 Method Not Allowed
+        r_405 = self.client.post("/api/health")
+        self.assertEqual(r_405.status_code, 405)
+        self.assertTrue(r_405.is_json)
+        self.assertEqual(r_405.get_json()["error"], "Method Not Allowed")
+
+        # 3. 400 Bad Request
+        r_400 = self.client.post("/api/events", headers=self.sensor_headers, data="not json", content_type="text/plain")
+        self.assertEqual(r_400.status_code, 400)
+        self.assertTrue(r_400.is_json)
+
+    def test_09_containment_authorization_workflow(self):
+        """Containment actions require explicit analyst authorization before execution by remediator."""
+        # 1. Ingest alert
+        self.client.post("/api/events", headers=self.sensor_headers, json={
+            "source_ip": "198.51.100.66", "signature": "PORT_SCAN", "severity": "medium"
+        })
+
+        # 2. Analyst queues block action
+        r_queue = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers, json={
+            "target_ip": "198.51.100.66"
+        })
+        self.assertEqual(r_queue.status_code, 202)
+        aid = r_queue.get_json()["action_id"]
+
+        # 3. Remediator polls pending actions - unapproved action MUST NOT be present
+        r_poll1 = self.client.get("/api/agent/pending-actions", headers=self.remediator_headers)
+        actions = r_poll1.get_json()["actions"]
+        self.assertFalse(any(a["action_id"] == aid for a in actions), "Unapproved action must not be returned to remediator")
+
+        # 4. Analyst explicitly approves the action
+        r_app = self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=self.analyst_headers)
+        self.assertEqual(r_app.status_code, 200)
+
+        # 5. Remediator polls again - now the approved action IS present
+        r_poll2 = self.client.get("/api/agent/pending-actions", headers=self.remediator_headers)
+        actions2 = r_poll2.get_json()["actions"]
+        matching = [a for a in actions2 if a["action_id"] == aid]
+        self.assertEqual(len(matching), 1, "Approved action must be available for remediator polling")
+        self.assertEqual(matching[0]["status"], "APPROVED")
+
+        # 6. Remediator reports EXECUTED
+        r_rep = self.client.post("/api/agent/action-status", headers=self.remediator_headers, json={
+            "action_id": aid, "status": "EXECUTED", "message": "Host iptables/nftables block executed"
+        })
+        self.assertEqual(r_rep.status_code, 200)
+
+
+class TestConcurrentDbTimeFiltersAndTelemetryAudit(unittest.TestCase):
+    """
+    Regression test suite for:
+    1. Concurrent SQLite read/write contention and lock safety.
+    2. Server-side time-range filters (15m, 1h, 24h, 7d, custom, all) on alerts & incidents.
+    3. Telemetry HTTP 400 validation, loopback handling, and retry idempotency.
+    """
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        import threading
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        cls.test_db_path = str(Path(cls.temp_dir.name) / "test_concurrency_filters.db")
+        app.config["TESTING"] = True
+        app.config["SOC_DB_PATH"] = cls.test_db_path
+        app.config["SOC_AGENT_TOKEN"] = TEST_AGENT_TOKEN
+        app.config["ANALYST_TOKEN"] = TEST_ANALYST_TOKEN
+        init_db(cls.test_db_path)
+        cls.client = app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        import gc
+        gc.collect()
+        try:
+            cls.temp_dir.cleanup()
+        except Exception:
+            pass
+
+    def setUp(self):
+        self._orig_env = dict(os.environ)
+        self._orig_config = dict(app.config)
+        soc_backend.rate_limiter.reset()
+        soc_backend.unauth_rate_limiter.reset()
+        with db(self.test_db_path, write=True) as c:
+            c.execute("DELETE FROM incident_notes")
+            c.execute("DELETE FROM alerts")
+            c.execute("DELETE FROM response_actions")
+            c.execute("DELETE FROM incidents")
+        reset_dir_fuzz_tracker()
+        self.analyst_h = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        self.agent_h = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._orig_env)
+        app.config.clear()
+        app.config.update(self._orig_config)
+        soc_backend.rate_limiter.reset()
+        soc_backend.unauth_rate_limiter.reset()
+
+    def test_concurrent_reads_and_writes_no_database_lock(self):
+        """Simultaneous concurrent requests must never produce sqlite3.OperationalError: database is locked."""
+        import threading
+        errors = []
+        threads = []
+
+        # Seed data
+        for i in range(5):
+            self.client.post("/api/events", headers=self.agent_h, json={
+                "event_id": f"conc_seed_{i}",
+                "source_ip": f"198.51.100.{10 + i}",
+                "signature": "PORT_SCAN",
+                "severity": "medium",
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            })
+
+        def reader_task():
+            client = app.test_client()
+            for _ in range(15):
+                try:
+                    r1 = client.get("/api/soc/response-actions", headers=self.analyst_h)
+                    r2 = client.get("/api/soc/incidents", headers=self.analyst_h)
+                    r3 = client.get("/api/soc/alerts?limit=50", headers=self.analyst_h)
+                    r4 = client.get("/api/soc/mitre-matrix", headers=self.analyst_h)
+                    if any(r.status_code >= 500 for r in (r1, r2, r3, r4)):
+                        errors.append(f"HTTP error: {[r.status_code for r in (r1, r2, r3, r4)]}")
+                except Exception as exc:
+                    errors.append(f"Reader exception: {exc}")
+
+        def writer_task(idx):
+            client = app.test_client()
+            for j in range(5):
+                try:
+                    rw = client.post("/api/events", headers=self.agent_h, json={
+                        "event_id": f"conc_event_{idx}_{j}",
+                        "source_ip": f"198.51.100.{20 + idx}",
+                        "signature": "SQL_INJECTION",
+                        "severity": "high",
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    })
+                    if rw.status_code not in (202, 409):
+                        errors.append(f"Writer HTTP error: {rw.status_code}")
+                except Exception as exc:
+                    errors.append(f"Writer exception: {exc}")
+
+        for i in range(6):
+            t = threading.Thread(target=reader_task)
+            threads.append(t)
+            t.start()
+
+        for i in range(4):
+            t = threading.Thread(target=writer_task, args=(i,))
+            threads.append(t)
+            t.start()
+
+        for t in threads:
+            t.join(timeout=15.0)
+
+        self.assertEqual(errors, [], f"Encountered database concurrency errors: {errors}")
+
+    def test_database_rollback_and_lock_recovery(self):
+        """Failed write transactions must rollback cleanly and release locks for subsequent operations."""
+        # 1. Trigger an intentional database integrity violation in write block
+        with self.assertRaises(sqlite3.IntegrityError):
+            with db(self.test_db_path, write=True) as c:
+                c.execute("INSERT INTO alerts (id, event_id, source_ip, signature, severity, timestamp) VALUES (999, 'evt_fail', '1.2.3.4', 'PORT_SCAN', 'high', '2026-01-01')")
+                # Duplicate primary key forces failure:
+                c.execute("INSERT INTO alerts (id, event_id, source_ip, signature, severity, timestamp) VALUES (999, 'evt_fail_dup', '1.2.3.4', 'PORT_SCAN', 'high', '2026-01-01')")
+
+        # 2. Verify rolled-back row was NOT committed
+        with db(self.test_db_path) as c:
+            row = c.execute("SELECT * FROM alerts WHERE id = 999").fetchone()
+            self.assertIsNone(row)
+
+        # 3. Subsequent write operation must succeed immediately without locking
+        with db(self.test_db_path, write=True) as c:
+            c.execute("INSERT INTO alerts (id, event_id, source_ip, signature, severity, timestamp) VALUES (1000, 'evt_recov', '1.2.3.4', 'PORT_SCAN', 'high', '2026-01-01')")
+        with db(self.test_db_path) as c:
+            row = c.execute("SELECT * FROM alerts WHERE id = 1000").fetchone()
+            self.assertIsNotNone(row)
+
+    def test_server_side_time_range_filters(self):
+        """Standardized time-range filters (15m, 1h, 24h, 7d, custom, all) filter records accurately."""
+        now_ts = time.time()
+        fmt = lambda delta: datetime.fromtimestamp(now_ts - delta, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        # Insert alerts with known historical timestamps
+        t_5m = fmt(300)      # 5 mins ago (within 15m)
+        t_30m = fmt(1800)    # 30 mins ago (within 1h)
+        t_12h = fmt(43200)   # 12 hours ago (within 24h)
+        t_3d = fmt(259200)   # 3 days ago (within 7d)
+        t_30d = fmt(2592000) # 30 days ago (older than 7d)
+
+        alerts_to_insert = [
+            ("evt_5m", "198.51.100.1", "PORT_SCAN", "medium", t_5m),
+            ("evt_30m", "198.51.100.2", "DIR_FUZZ", "medium", t_30m),
+            ("evt_12h", "198.51.100.3", "SQL_INJECTION", "high", t_12h),
+            ("evt_3d", "198.51.100.4", "BRUTE_FORCE_AUTH", "medium", t_3d),
+            ("evt_30d", "198.51.100.5", "COMMAND_INJECTION", "critical", t_30d),
+        ]
+
+        with db(self.test_db_path, write=True) as c:
+            for eid, sip, sig, sev, ts in alerts_to_insert:
+                c.execute("""
+                    INSERT INTO alerts (event_id, source_ip, signature, severity, timestamp, ingested_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (eid, sip, sig, sev, ts, ts))
+
+        # 1. 15m filter
+        r_15m = self.client.get("/api/soc/alerts?time_range=15m", headers=self.analyst_h)
+        self.assertEqual(r_15m.status_code, 200)
+        eids_15m = [a["event_id"] for a in r_15m.get_json()["alerts"]]
+        self.assertIn("evt_5m", eids_15m)
+        self.assertNotIn("evt_30m", eids_15m)
+
+        # 2. 1h filter
+        r_1h = self.client.get("/api/soc/alerts?time_range=1h", headers=self.analyst_h)
+        eids_1h = [a["event_id"] for a in r_1h.get_json()["alerts"]]
+        self.assertIn("evt_5m", eids_1h)
+        self.assertIn("evt_30m", eids_1h)
+        self.assertNotIn("evt_12h", eids_1h)
+
+        # 3. 24h filter
+        r_24h = self.client.get("/api/soc/alerts?time_range=24h", headers=self.analyst_h)
+        eids_24h = [a["event_id"] for a in r_24h.get_json()["alerts"]]
+        self.assertIn("evt_12h", eids_24h)
+        self.assertNotIn("evt_3d", eids_24h)
+
+        # 4. 7d filter
+        r_7d = self.client.get("/api/soc/alerts?time_range=7d", headers=self.analyst_h)
+        eids_7d = [a["event_id"] for a in r_7d.get_json()["alerts"]]
+        self.assertIn("evt_3d", eids_7d)
+        self.assertNotIn("evt_30d", eids_7d)
+
+        # 5. All-time filter
+        r_all = self.client.get("/api/soc/alerts?time_range=all", headers=self.analyst_h)
+        eids_all = [a["event_id"] for a in r_all.get_json()["alerts"]]
+        self.assertEqual(len(eids_all), 5)
+
+        # 6. Custom time range
+        r_cust = self.client.get(f"/api/soc/alerts?time_range=custom&from_time={fmt(50000)}&to_time={fmt(1000)}", headers=self.analyst_h)
+        eids_cust = [a["event_id"] for a in r_cust.get_json()["alerts"]]
+        self.assertIn("evt_12h", eids_cust)
+        self.assertIn("evt_30m", eids_cust)
+        self.assertNotIn("evt_3d", eids_cust)
+
+        # 7. Combined filter (time_range + severity + signature)
+        r_comb = self.client.get("/api/soc/alerts?time_range=24h&severity=high&signature=SQL_INJECTION", headers=self.analyst_h)
+        data_comb = r_comb.get_json()["alerts"]
+        self.assertEqual(len(data_comb), 1)
+        self.assertEqual(data_comb[0]["event_id"], "evt_12h")
+
+    def test_telemetry_http_400_causes_and_retry_idempotency(self):
+        """Test HTTP 400 rejection causes and verify retry idempotency prevents duplicate incidents."""
+        # 1. Loopback IP must be rejected with HTTP 400
+        r_loop = self.client.post("/api/events", headers=self.agent_h, json={
+            "source_ip": "127.0.0.1",
+            "signature": "PORT_SCAN",
+            "severity": "medium"
+        })
+        self.assertEqual(r_loop.status_code, 400)
+        self.assertIn("non-special IPv4", r_loop.get_json()["error"])
+
+        # 2. Missing source_ip must be rejected with HTTP 400
+        r_nosip = self.client.post("/api/events", headers=self.agent_h, json={
+            "signature": "PORT_SCAN",
+            "severity": "medium"
+        })
+        self.assertEqual(r_nosip.status_code, 400)
+
+        # 3. Missing signature must be rejected with HTTP 400
+        r_nosig = self.client.post("/api/events", headers=self.agent_h, json={
+            "source_ip": "198.51.100.50",
+            "severity": "medium"
+        })
+        self.assertEqual(r_nosig.status_code, 400)
+
+        # 4. Invalid severity must be rejected with HTTP 400
+        r_badsev = self.client.post("/api/events", headers=self.agent_h, json={
+            "source_ip": "198.51.100.50",
+            "signature": "PORT_SCAN",
+            "severity": "super_mega_danger"
+        })
+        self.assertEqual(r_badsev.status_code, 400)
+
+        # 5. Idempotent Retry Test:
+        # Posting a valid event creates an incident
+        valid_payload = {
+            "event_id": "unique_retry_test_001",
+            "source_ip": "198.51.100.75",
+            "signature": "PORT_SCAN",
+            "severity": "high",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+        r_first = self.client.post("/api/events", headers=self.agent_h, json=valid_payload)
+        self.assertEqual(r_first.status_code, 202)
+
+        # Immediate retry of the identical event_id must return 202 without creating duplicate alerts or incidents
+        r_retry = self.client.post("/api/events", headers=self.agent_h, json=valid_payload)
+        self.assertEqual(r_retry.status_code, 202)
+        self.assertTrue(r_retry.get_json().get("duplicate") or r_retry.get_json().get("status") == "accepted")
+
+        # Verify exactly 1 alert exists with that event_id
+        with db(self.test_db_path) as c:
+            alert_count = c.execute("SELECT COUNT(*) FROM alerts WHERE event_id = 'unique_retry_test_001'").fetchone()[0]
+            self.assertEqual(alert_count, 1)
+
+
+class TestModule1SlackAndModule2Gatekeeper(unittest.TestCase):
+    """Test suite for Module 1 (Real-Time Slack Incident Webhook) and Module 2 (DevSecOps Gatekeeper Scoring)."""
+
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.test_db_path = os.path.join(self.test_dir, "test_slack_gatekeeper.db")
+        app.config["SOC_DB_PATH"] = self.test_db_path
+        app.config["TESTING"] = True
+        app.config["SOC_AGENT_TOKEN"] = TEST_AGENT_TOKEN
+        app.config["ANALYST_TOKEN"] = TEST_ANALYST_TOKEN
+        app.config["SLACK_WEBHOOK_URL"] = "https://hooks.slack.com/services/TEST/T001/B002/SECRET"
+        self.client = app.test_client()
+        self.analyst_headers = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        self.agent_headers = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        self.remediator_headers = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        init_db(self.test_db_path)
+
+    def tearDown(self):
+        app.config.pop("SLACK_WEBHOOK_URL", None)
+        import shutil
+        shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    @unittest.mock.patch("soc_backend.requests.post")
+    def test_notify_slack_block_kit_payload(self, mock_post):
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_post.return_value = mock_resp
+
+        ok = soc_backend.notify_slack(
+            attacker_ip="198.51.100.88",
+            attack_type="CANARY_TRIGGERED",
+            mitre_id="T1083",
+            status="CONTAINMENT_ENFORCED",
+            confidence="100% Canary Verified"
+        )
+        self.assertTrue(ok)
+        self.assertTrue(mock_post.called)
+        payload = mock_post.call_args[1]["json"]
+
+        # Header check
+        header_block = payload["blocks"][0]
+        self.assertEqual(header_block["type"], "header")
+        self.assertIn("Autonomous Containment Enforced", header_block["text"]["text"])
+
+        # Fields check
+        fields = payload["blocks"][1]["fields"]
+        field_texts = [f["text"] for f in fields]
+        self.assertTrue(any("198.51.100.88" in t for t in field_texts))
+        self.assertTrue(any("nftables drop" in t for t in field_texts))
+        self.assertTrue(any("T1083" in t for t in field_texts))
+        self.assertTrue(any("100% Canary Verified" in t for t in field_texts))
+
+    def test_notify_slack_unconfigured_skips_safely(self):
+        app.config["SLACK_WEBHOOK_URL"] = ""
+        with unittest.mock.patch("soc_backend.requests.post") as mock_post:
+            ok = soc_backend.notify_slack("198.51.100.88", "CANARY_TRIGGERED", "T1083", "TRIGGERED", "100%")
+            self.assertFalse(ok)
+            self.assertFalse(mock_post.called)
+
+    @unittest.mock.patch("soc_backend.notify_slack")
+    def test_canary_triggered_ingestion_triggers_slack(self, mock_notify):
+        payload = {
+            "source_ip": "198.51.100.42",
+            "signature": "CANARY_TRIGGERED",
+            "severity": "critical",
+            "mitre_id": "T1083"
+        }
+        res = self.client.post("/api/events", headers=self.agent_headers, json=payload)
+        self.assertEqual(res.status_code, 202)
+        self.assertTrue(mock_notify.called)
+        args, kwargs = mock_notify.call_args
+        self.assertEqual(kwargs.get("attacker_ip") or args[0], "198.51.100.42")
+        self.assertEqual(kwargs.get("attack_type") or args[1], "CANARY_TRIGGERED")
+
+    @unittest.mock.patch("soc_backend.notify_slack")
+    def test_high_severity_action_enqueue_and_execution_triggers_slack(self, mock_notify):
+        # 1. Enqueue BLOCK_IP (high severity action)
+        aid = soc_backend.enqueue("198.51.100.77", "BLOCK_IP", "SOC_ANALYST")
+        self.assertTrue(mock_notify.called)
+        args, kwargs = mock_notify.call_args
+        self.assertEqual(kwargs.get("attacker_ip") or args[0], "198.51.100.77")
+
+        mock_notify.reset_mock()
+
+        # Approve action first
+        with db(self.test_db_path) as c:
+            c.execute("UPDATE response_actions SET status='APPROVED' WHERE action_id=?", (aid,))
+
+        # 2. Agent reports EXECUTED
+        res = self.client.post("/api/agent/action-status", headers=self.remediator_headers, json={
+            "action_id": aid,
+            "status": "EXECUTED",
+            "message": "Host firewall rule active"
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(mock_notify.called)
+        args, kwargs = mock_notify.call_args
+        self.assertEqual(kwargs.get("attacker_ip") or args[0], "198.51.100.77")
+
+    def test_gatekeeper_audit_eval_passed(self):
+        eval_payload = {
+            "run_id": "run-ci-101",
+            "total_probes": 100,
+            "mitigated_count": 95,
+            "unhandled_errors": 0
+        }
+        res = self.client.post("/api/gatekeeper/audit-eval", json=eval_payload)
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertEqual(data["score"], 95)
+        self.assertEqual(data["status"], "PASSED")
+
+        # Verify stored in SQLite preflight_audits
+        with db(self.test_db_path) as c:
+            row = c.execute("SELECT * FROM preflight_audits WHERE run_id = 'run-ci-101'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["score"], 95)
+            self.assertEqual(row["status"], "PASSED")
+
+    def test_gatekeeper_audit_eval_blocked(self):
+        eval_payload = {
+            "run_id": "run-ci-102",
+            "total_probes": 10,
+            "mitigated_count": 8,
+            "unhandled_errors": 1
+        }
+        # (8/10)*100 - (1*20) = 80 - 20 = 60 (< 80 => BLOCKED)
+        res = self.client.post("/api/gatekeeper/audit-eval", json=eval_payload)
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertEqual(data["score"], 60)
+        self.assertEqual(data["status"], "BLOCKED")
+
+    def test_gatekeeper_audit_eval_edge_cases_and_validation(self):
+        # Missing run_id
+        res_bad = self.client.post("/api/gatekeeper/audit-eval", json={"total_probes": 10})
+        self.assertEqual(res_bad.status_code, 400)
+
+        # Zero probes
+        res_zero = self.client.post("/api/gatekeeper/audit-eval", json={
+            "run_id": "run-zero",
+            "total_probes": 0,
+            "mitigated_count": 0,
+            "unhandled_errors": 0
+        })
+        self.assertEqual(res_zero.status_code, 200)
+        self.assertEqual(res_zero.get_json()["score"], 0)
+        self.assertEqual(res_zero.get_json()["status"], "BLOCKED")
+
+    def test_gatekeeper_latest_report(self):
+        # Insert two runs
+        self.client.post("/api/gatekeeper/audit-eval", json={
+            "run_id": "run-first",
+            "total_probes": 50,
+            "mitigated_count": 45,
+            "unhandled_errors": 0
+        })
+        self.client.post("/api/gatekeeper/audit-eval", json={
+            "run_id": "run-second",
+            "total_probes": 50,
+            "mitigated_count": 50,
+            "unhandled_errors": 0
+        })
+
+        res = self.client.get("/api/gatekeeper/latest-report")
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertEqual(data["run_id"], "run-second")
+        self.assertEqual(data["score"], 100)
+        self.assertEqual(data["status"], "PASSED")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
 
 
 

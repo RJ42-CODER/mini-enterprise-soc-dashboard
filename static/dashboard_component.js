@@ -52,6 +52,11 @@
   const alertsClassFilter = document.getElementById("alerts-class-filter");
   const alertsMethodFilter = document.getElementById("alerts-method-filter");
   const alertsStatusFilter = document.getElementById("alerts-status-filter");
+  const alertsTimeFilter = document.getElementById("alerts-time-filter");
+  const alertsCustomWrap = document.getElementById("alerts-custom-wrap");
+  const alertsCustomFrom = document.getElementById("alerts-custom-from");
+  const alertsCustomTo = document.getElementById("alerts-custom-to");
+  const alertsCustomApply = document.getElementById("alerts-custom-apply");
 
   // Telemetry Status Banner Elements
   const telemetryHealthBanner = document.getElementById("telemetry-health-banner");
@@ -89,6 +94,11 @@
   const filterAllBtn = document.getElementById("filter-all");
   const filterOpenBtn = document.getElementById("filter-open");
   const filterClosedBtn = document.getElementById("filter-closed");
+  const incidentsTimeFilter = document.getElementById("incidents-time-filter");
+  const incidentsCustomWrap = document.getElementById("incidents-custom-wrap");
+  const incidentsCustomFrom = document.getElementById("incidents-custom-from");
+  const incidentsCustomTo = document.getElementById("incidents-custom-to");
+  const incidentsCustomApply = document.getElementById("incidents-custom-apply");
 
   // Dedicated Incident Details Workbench Elements
   const detailsEmptyEl = document.getElementById("incident-details-empty");
@@ -219,6 +229,7 @@
   let currentIncidentData = null;
   let isSubmittingAction = false;
   let isGlobalRefreshing = false;
+  let focusMode = false;
   let currentView = "dashboard";
   let alertSeverityFilter = "ALL";
   let alertSignatureFilter = "ALL";
@@ -227,8 +238,28 @@
   let alertStatusFilter = "ALL";
   let activeModalAlertId = null;
   let alertSearchQuery = "";
-  let focusMode = false;
   let incidentStatusFilter = "ALL";
+
+  // Reusable Time-Range Filter State (synced with URL query parameters)
+  const urlInitParams = new URLSearchParams(window.location.search);
+  let alertTimeRange = urlInitParams.get("alert_time_range") || urlInitParams.get("time_range") || "all";
+  let alertCustomFromVal = urlInitParams.get("alert_from") || "";
+  let alertCustomToVal = urlInitParams.get("alert_to") || "";
+  let incidentTimeRange = urlInitParams.get("incident_time_range") || urlInitParams.get("time_range") || "all";
+  let incidentCustomFromVal = urlInitParams.get("incident_from") || "";
+  let incidentCustomToVal = urlInitParams.get("incident_to") || "";
+
+  function updateQueryParam(key, val) {
+    try {
+      const url = new URL(window.location.href);
+      if (val && val !== "all") {
+        url.searchParams.set(key, val);
+      } else {
+        url.searchParams.delete(key);
+      }
+      window.history.replaceState({}, "", url.toString());
+    } catch (_) {}
+  }
 
   const workflowOrder = [
     "NEW",
@@ -478,7 +509,9 @@
       case "CLOSED": return "badge-neutral";
       case "APPROVED": return "badge-purple";
       case "EXECUTED": return "badge-cyan";
-      case "PENDING": return "badge-amber";
+      case "PENDING":
+      case "PENDING_IMPLEMENTATION":
+      case "PENDING IMPLEMENTATION": return "badge-amber";
       // 6 Core Defensive Lifecycle States
       case "DETECTED": return "badge-amber";
       case "MITIGATION_APPLIED": return "badge-cyan";
@@ -567,7 +600,12 @@
   async function fetchAlerts() {
     if (!alertsGrid) return;
     try {
-      const data = await api("/api/soc/alerts?limit=200");
+      let q = `/api/soc/alerts?limit=100&time_range=${encodeURIComponent(alertTimeRange)}`;
+      if (alertTimeRange === "custom") {
+        if (alertCustomFromVal) q += `&from_time=${encodeURIComponent(alertCustomFromVal)}`;
+        if (alertCustomToVal) q += `&to_time=${encodeURIComponent(alertCustomToVal)}`;
+      }
+      const data = await api(q);
       allAlerts = data.alerts || [];
     } catch {
       // Fallback: build alert collection from incidents if /api/soc/alerts fails or token expired
@@ -633,10 +671,27 @@
 
     if (filtered.length === 0) {
       alertsGrid.innerHTML = `
-        <div class="empty-state-card" style="grid-column: span 2; padding: 40px; text-align: center;">
-          <p class="muted">No alerts match the selected filters or query.</p>
+        <div class="empty-state-card" style="grid-column: span 2; padding: 40px; text-align: center; background: rgba(30,41,59,0.4); border: 1px dashed rgba(148,163,184,0.25); border-radius: 8px;">
+          <div style="font-size: 2rem; margin-bottom: 8px;">🔍</div>
+          <h4 style="margin: 0 0 6px 0; color: #f8fafc;">No Telemetry Alerts Found</h4>
+          <p class="muted" style="margin-bottom: 14px;">No alerts match the selected filters or time window (${alertTimeRange}).</p>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-reset-alert-filters">Reset to All Time</button>
         </div>
       `;
+      const btnReset = document.getElementById("btn-reset-alert-filters");
+      if (btnReset) {
+        btnReset.addEventListener("click", () => {
+          alertTimeRange = "all";
+          alertCustomFromVal = "";
+          alertCustomToVal = "";
+          if (alertsTimeFilter) alertsTimeFilter.value = "all";
+          if (alertsCustomWrap) alertsCustomWrap.style.display = "none";
+          updateQueryParam("alert_time_range", null);
+          updateQueryParam("alert_from", null);
+          updateQueryParam("alert_to", null);
+          fetchAlerts();
+        });
+      }
       return;
     }
 
@@ -719,6 +774,9 @@
       }
       if (alert.model_name) {
         chips.append(node("span", "meta-chip", `Model: ${alert.model_name}`));
+      }
+      if (alert.ingested_at) {
+        chips.append(node("span", "meta-chip mono-text", `Ingested: ${getRelativeTime(alert.ingested_at)}`));
       }
       card.append(chips);
 
@@ -991,7 +1049,12 @@
   // =========================================================================
   async function fetchIncidents() {
     try {
-      const data = await api("/api/soc/incidents");
+      let q = `/api/soc/incidents?limit=100&time_range=${encodeURIComponent(incidentTimeRange)}`;
+      if (incidentTimeRange === "custom") {
+        if (incidentCustomFromVal) q += `&from_time=${encodeURIComponent(incidentCustomFromVal)}`;
+        if (incidentCustomToVal) q += `&to_time=${encodeURIComponent(incidentCustomToVal)}`;
+      }
+      const data = await api(q);
       allIncidents = data.incidents || [];
       if (queueCountBadgeEl) {
         queueCountBadgeEl.textContent = `${allIncidents.length} Incident${allIncidents.length === 1 ? "" : "s"}`;
@@ -1019,7 +1082,32 @@
     });
 
     if (filtered.length === 0) {
-      incidentsListEl.innerHTML = '<p class="muted p-queue-empty">No incidents match the selected filter.</p>';
+      incidentsListEl.innerHTML = `
+        <div class="empty-state-card" style="padding: 40px; text-align: center; background: rgba(30,41,59,0.4); border: 1px dashed rgba(148,163,184,0.25); border-radius: 8px;">
+          <div style="font-size: 2rem; margin-bottom: 8px;">🔬</div>
+          <h4 style="margin: 0 0 6px 0; color: #f8fafc;">No Incidents Found</h4>
+          <p class="muted" style="margin-bottom: 14px;">No security incidents match the selected filter or time window (${incidentTimeRange}).</p>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-reset-inc-filters">Reset to All Time</button>
+        </div>
+      `;
+      const btnReset = document.getElementById("btn-reset-inc-filters");
+      if (btnReset) {
+        btnReset.addEventListener("click", () => {
+          incidentTimeRange = "all";
+          incidentCustomFromVal = "";
+          incidentCustomToVal = "";
+          incidentStatusFilter = "ALL";
+          if (incidentsTimeFilter) incidentsTimeFilter.value = "all";
+          if (incidentsCustomWrap) incidentsCustomWrap.style.display = "none";
+          if (filterAllBtn) filterAllBtn.classList.add("active");
+          if (filterOpenBtn) filterOpenBtn.classList.remove("active");
+          if (filterClosedBtn) filterClosedBtn.classList.remove("active");
+          updateQueryParam("incident_time_range", null);
+          updateQueryParam("incident_from", null);
+          updateQueryParam("incident_to", null);
+          fetchIncidents();
+        });
+      }
       return;
     }
 
@@ -1704,19 +1792,23 @@
 
   let pendingVerifyActionId = null;
   let pendingVerifyTargetIp = null;
+  let pendingVerifyEnforcementHost = "CN-Server";
 
-  function openVerificationModal(actionId, targetIp) {
+  function openVerificationModal(actionId, targetIp, host = "CN-Server") {
     pendingVerifyActionId = actionId;
     pendingVerifyTargetIp = targetIp || "127.0.0.1";
+    pendingVerifyEnforcementHost = host || "CN-Server";
     const modal = document.getElementById("modal-verify-evidence");
     const actIdSpan = document.getElementById("modal-verify-act-id");
     const targetSpan = document.getElementById("modal-verify-target-ip");
+    const hostSpan = document.getElementById("modal-verify-host");
     const input = document.getElementById("modal-verify-input");
 
     if (actIdSpan) actIdSpan.textContent = actionId;
     if (targetSpan) targetSpan.textContent = pendingVerifyTargetIp;
+    if (hostSpan) hostSpan.textContent = pendingVerifyEnforcementHost;
     if (input) {
-      input.value = `table inet filter {\n    set blocked_ips {\n        type ipv4_addr\n        elements = { ${pendingVerifyTargetIp} }\n    }\n}`;
+      input.value = `table inet mini_enterprise {\n    set blocked_ips {\n        type ipv4_addr\n        elements = { ${pendingVerifyTargetIp} }\n    }\n    chain input {\n        type filter hook input priority filter; policy drop;\n        ip saddr @blocked_ips counter drop\n    }\n}`;
     }
     if (modal) modal.hidden = false;
   }
@@ -1739,8 +1831,31 @@
     }
   }
 
+  async function retryVerifyAction(actionId) {
+    try {
+      showToast(`Performing fresh independent verification check for Action #${actionId}...`, "info");
+      try {
+        await api(`/api/soc/response-actions/${actionId}/pending-verification`, { method: "POST" });
+      } catch (err) {}
+
+      const res = await api(`/api/soc/response-actions/${actionId}/verify`, {
+        method: "POST",
+        body: JSON.stringify({})
+      });
+      if (res && res.verified) {
+        showToast(`Action #${res.action_id} independently verified against host nftables! (VERIFIED)`, "success");
+      } else {
+        showToast(`Verification FAILED for Action #${actionId}: ${res ? (res.error || res.message) : "Failed"}`, "error");
+      }
+      await refresh();
+      if (selectedIncidentId) loadIncidentDetails(selectedIncidentId);
+    } catch (e) {
+      showToast(`Verification failed: ${e.message}`, "error");
+    }
+  }
+
   async function verifyResponseAction(actionId, targetIp = null) {
-    openVerificationModal(actionId, targetIp);
+    await retryVerifyAction(actionId);
   }
 
   // =========================================================================
@@ -2267,18 +2382,24 @@
     }
 
     allResponseActions.forEach(act => {
+      const isAppLayer = (act.action_type === "APP_REJECT" || act.action_type === "AUTH_THROTTLE" || act.action_type === "LOG_MONITOR" || act.status === "PENDING_IMPLEMENTATION");
       const tr = node("tr");
       tr.append(node("td", "mono-text", `#ACT-${act.action_id}`));
       tr.append(node("td", "mono-text", act.incident_id ? `#INC-${act.incident_id}` : "Global"));
 
-      // Target IP with simulation indicator if dry-run
-      const tdTarget = node("td", "mono-text font-bold");
-      tdTarget.textContent = act.target_ip;
+      // Target IP with simulation indicator and Enforcement Host
+      const tdTarget = node("td", "mono-text");
+      const ipDiv = node("div", "font-bold");
+      ipDiv.textContent = act.target_ip;
       if (act.is_dry_run || act.status === "DRY_RUN") {
         const simBadge = node("span", "badge badge-amber text-xs ml-1", "DRY-RUN");
         simBadge.style.marginLeft = "6px";
-        tdTarget.append(simBadge);
+        ipDiv.append(simBadge);
       }
+      tdTarget.append(ipDiv);
+      const hostDiv = node("div", "text-xs muted mono-text");
+      hostDiv.textContent = `Host: ${act.enforcement_host || "CN-Server (192.168.31.91)"}`;
+      tdTarget.append(hostDiv);
       tr.append(tdTarget);
 
       // Action Type
@@ -2315,12 +2436,12 @@
 
       // 7. Verification Evidence
       const tdEv = node("td");
-      if (act.verification_evidence) {
+      if (act.verification_evidence && act.status === "VERIFIED") {
         const evBtn = node("button", "btn btn-outline btn-xs mono-text", "Proof ✓");
         evBtn.type = "button";
         evBtn.title = "View independent firewall verification evidence";
         evBtn.addEventListener("click", () => {
-          openVerificationModal(act.action_id, act.target_ip);
+          openVerificationModal(act.action_id, act.target_ip, act.enforcement_host);
           const input = document.getElementById("modal-verify-input");
           if (input) {
             try {
@@ -2331,8 +2452,39 @@
           }
         });
         tdEv.append(evBtn);
+      } else if (isAppLayer) {
+        const appWrap = node("div");
+        const appBadge = node("span", "badge badge-amber text-xs", "App Policy (Pending)");
+        appWrap.append(appBadge);
+        const reasonText = act.message || (act.evidence_parsed && (act.evidence_parsed.error || act.evidence_parsed.reason)) || "Application-layer policy pending deployment";
+        const reasonDiv = node("div", "text-xs muted mt-1", String(reasonText).substring(0, 95));
+        reasonDiv.title = reasonText;
+        appWrap.append(reasonDiv);
+        tdEv.append(appWrap);
       } else if (act.status === "VERIFICATION_FAILED") {
-        tdEv.append(node("span", "badge badge-red text-xs", "Failed"));
+        const failWrap = node("div");
+        const failBadge = node("span", "badge badge-red text-xs", "Verification Failed");
+        failWrap.append(failBadge);
+        const reasonText = act.failure_reason || (act.evidence_parsed && act.evidence_parsed.error) || act.message || "Rule check failed";
+        const reasonDiv = node("div", "text-xs text-danger mt-1", String(reasonText).substring(0, 90));
+        reasonDiv.title = reasonText;
+        failWrap.append(reasonDiv);
+        tdEv.append(failWrap);
+      } else if (act.verification_evidence) {
+        const evBtn = node("button", "btn btn-outline btn-xs mono-text", "Inspect");
+        evBtn.type = "button";
+        evBtn.addEventListener("click", () => {
+          openVerificationModal(act.action_id, act.target_ip, act.enforcement_host);
+          const input = document.getElementById("modal-verify-input");
+          if (input) {
+            try {
+              input.value = JSON.stringify(JSON.parse(act.verification_evidence), null, 2);
+            } catch {
+              input.value = act.verification_evidence;
+            }
+          }
+        });
+        tdEv.append(evBtn);
       } else {
         tdEv.append(node("span", "text-xs muted", "Unverified"));
       }
@@ -2350,7 +2502,23 @@
       btnCluster.style.display = "flex";
       btnCluster.style.gap = "4px";
 
-      if (act.status === "PENDING") {
+      if (isAppLayer) {
+        const fwBtn = node("button", "btn btn-outline btn-xs", "Block IP (Firewall)");
+        fwBtn.type = "button";
+        fwBtn.title = "Enforce host nftables containment block as defense-in-depth";
+        fwBtn.addEventListener("click", () => {
+          if (confirm(`Enforce host nftables IP containment block for ${act.target_ip}?`)) {
+            api("/api/soc/mitigate/block", {
+              method: "POST",
+              body: JSON.stringify({ target_ip: act.target_ip, incident_id: act.incident_id, timeout_seconds: 1800 })
+            }).then(() => {
+              showToast(`Firewall block action queued for ${act.target_ip}`, "success");
+              refresh();
+            }).catch(e => showToast(`Block request failed: ${e.message}`, "error"));
+          }
+        });
+        btnCluster.append(fwBtn);
+      } else if (act.status === "PENDING") {
         const appBtn = node("button", "btn btn-primary btn-xs", "Approve");
         appBtn.type = "button";
         appBtn.addEventListener("click", () => approveResponseAction(act.action_id));
@@ -2358,17 +2526,20 @@
       } else if (act.status === "VERIFIED") {
         const reBtn = node("button", "btn btn-outline btn-xs", "Re-verify");
         reBtn.type = "button";
-        reBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
+        reBtn.title = "Re-validate live firewall containment on enforcement host";
+        reBtn.addEventListener("click", () => retryVerifyAction(act.action_id));
         btnCluster.append(reBtn);
       } else if (act.status === "VERIFICATION_FAILED") {
         const retryBtn = node("button", "btn btn-primary btn-xs", "Retry Verify");
         retryBtn.type = "button";
-        retryBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
+        retryBtn.title = "Perform fresh independent verification check";
+        retryBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip, act.enforcement_host));
         btnCluster.append(retryBtn);
       } else {
         const verBtn = node("button", "btn btn-outline btn-xs", act.is_dry_run ? "Verify (Simulated)" : "Verify nftables");
         verBtn.type = "button";
-        verBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
+        verBtn.title = "Verify containment rule against host nftables";
+        verBtn.addEventListener("click", () => retryVerifyAction(act.action_id));
         btnCluster.append(verBtn);
       }
       if (act.incident_id) {
@@ -2410,15 +2581,30 @@
 
       if (window.SOC_ANALYST_TOKEN) {
         updateAuthBadge("authenticated");
-        await Promise.allSettled([
-          fetchIncidents(),
-          fetchAlerts(),
-          fetchResponseActions(),
-          fetchReports(),
-          fetchTelemetryStatus()
-        ]);
-        if (selectedIncidentId) {
+        // Lag reduction: selectively fetch data for active view to avoid duplicate request flooding
+        if (isManual || currentView === "dashboard") {
+          await Promise.allSettled([
+            fetchIncidents(),
+            fetchAlerts(),
+            fetchResponseActions(),
+            fetchTelemetryStatus()
+          ]);
+        } else if (currentView === "alerts") {
+          await Promise.allSettled([fetchAlerts(), fetchTelemetryStatus()]);
+        } else if (currentView === "investigations") {
+          await fetchIncidents();
+        } else if (currentView === "actions") {
+          await fetchResponseActions();
+        } else if (currentView === "reports") {
+          await fetchReports();
+        } else if (currentView === "incident-detail" && selectedIncidentId) {
           await loadIncidentDetails(selectedIncidentId).catch(() => {});
+        } else {
+          await fetchTelemetryStatus();
+        }
+        if (selectedIncidentId && currentView !== "incident-detail") {
+          // Keep background incident fresh if active
+          loadIncidentDetails(selectedIncidentId).catch(() => {});
         }
       } else {
         updateAuthBadge("unauthenticated");
@@ -2638,6 +2824,41 @@
       });
     }
 
+    if (alertsTimeFilter) {
+      alertsTimeFilter.value = alertTimeRange;
+      if (alertTimeRange === "custom" && alertsCustomWrap) {
+        alertsCustomWrap.style.display = "inline-flex";
+        if (alertsCustomFrom && alertCustomFromVal) alertsCustomFrom.value = alertCustomFromVal;
+        if (alertsCustomTo && alertCustomToVal) alertsCustomTo.value = alertCustomToVal;
+      }
+      alertsTimeFilter.addEventListener("change", () => {
+        alertTimeRange = alertsTimeFilter.value;
+        if (alertTimeRange === "custom") {
+          if (alertsCustomWrap) alertsCustomWrap.style.display = "inline-flex";
+        } else {
+          if (alertsCustomWrap) alertsCustomWrap.style.display = "none";
+          alertCustomFromVal = "";
+          alertCustomToVal = "";
+          updateQueryParam("alert_time_range", alertTimeRange);
+          updateQueryParam("alert_from", null);
+          updateQueryParam("alert_to", null);
+          fetchAlerts();
+        }
+      });
+    }
+
+    if (alertsCustomApply) {
+      alertsCustomApply.addEventListener("click", () => {
+        alertCustomFromVal = alertsCustomFrom ? alertsCustomFrom.value : "";
+        alertCustomToVal = alertsCustomTo ? alertsCustomTo.value : "";
+        alertTimeRange = "custom";
+        updateQueryParam("alert_time_range", "custom");
+        updateQueryParam("alert_from", alertCustomFromVal);
+        updateQueryParam("alert_to", alertCustomToVal);
+        fetchAlerts();
+      });
+    }
+
     // Alert Detail Modal Event Handlers
     if (modalCloseAlertDetail) {
       modalCloseAlertDetail.addEventListener("click", closeAlertDetailModal);
@@ -2702,6 +2923,41 @@
         if (filterAllBtn) filterAllBtn.classList.remove("active");
         if (filterOpenBtn) filterOpenBtn.classList.remove("active");
         renderIncidentsQueue();
+      });
+    }
+
+    if (incidentsTimeFilter) {
+      incidentsTimeFilter.value = incidentTimeRange;
+      if (incidentTimeRange === "custom" && incidentsCustomWrap) {
+        incidentsCustomWrap.style.display = "inline-flex";
+        if (incidentsCustomFrom && incidentCustomFromVal) incidentsCustomFrom.value = incidentCustomFromVal;
+        if (incidentsCustomTo && incidentCustomToVal) incidentsCustomTo.value = incidentCustomToVal;
+      }
+      incidentsTimeFilter.addEventListener("change", () => {
+        incidentTimeRange = incidentsTimeFilter.value;
+        if (incidentTimeRange === "custom") {
+          if (incidentsCustomWrap) incidentsCustomWrap.style.display = "inline-flex";
+        } else {
+          if (incidentsCustomWrap) incidentsCustomWrap.style.display = "none";
+          incidentCustomFromVal = "";
+          incidentCustomToVal = "";
+          updateQueryParam("incident_time_range", incidentTimeRange);
+          updateQueryParam("incident_from", null);
+          updateQueryParam("incident_to", null);
+          fetchIncidents();
+        }
+      });
+    }
+
+    if (incidentsCustomApply) {
+      incidentsCustomApply.addEventListener("click", () => {
+        incidentCustomFromVal = incidentsCustomFrom ? incidentsCustomFrom.value : "";
+        incidentCustomToVal = incidentsCustomTo ? incidentsCustomTo.value : "";
+        incidentTimeRange = "custom";
+        updateQueryParam("incident_time_range", "custom");
+        updateQueryParam("incident_from", incidentCustomFromVal);
+        updateQueryParam("incident_to", incidentCustomToVal);
+        fetchIncidents();
       });
     }
 
@@ -2978,7 +3234,7 @@
         const input = document.getElementById("modal-verify-input");
         const ip = pendingVerifyTargetIp || "127.0.0.1";
         if (input) {
-          input.value = `table inet filter {\n    set blocked_ips {\n        type ipv4_addr\n        elements = { ${ip} }\n    }\n}`;
+          input.value = `table inet mini_enterprise {\n    set blocked_ips {\n        type ipv4_addr\n        elements = { ${ip} }\n    }\n    chain input {\n        type filter hook input priority filter; policy drop;\n        ip saddr @blocked_ips counter drop\n    }\n}`;
         }
       });
     }

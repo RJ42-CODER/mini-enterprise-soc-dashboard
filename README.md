@@ -41,7 +41,7 @@ source /home/socadmin/soc-venv/bin/activate
 
 # 2. Navigate to the shared folder mount (e.g. /media/sf_mini_enterprise_defensive_soc)
 cd /media/sf_mini_enterprise_defensive_soc
-
+again cd mini_enterprise_defensive_soc
 # 3. Install requirements using the bundled offline wheels (no internet required)
 pip install --no-index --find-links=./wheels -r requirements.txt
 ```

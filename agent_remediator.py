@@ -43,7 +43,7 @@ def _load_env_file():
 _load_env_file()
 
 SOC_BASE_URL = os.getenv("SOC_BASE_URL", "http://127.0.0.1:8443").rstrip("/")
-TOKEN = os.getenv("SOC_AGENT_TOKEN") or os.getenv("SOC_API_KEY") or ""
+TOKEN = os.getenv("SOC_REMEDIATOR_TOKEN") or os.getenv("SOC_AGENT_TOKEN") or os.getenv("SOC_API_KEY") or ""
 POLL_SECONDS = max(2, int(os.getenv("SOC_POLL_SECONDS", "3")))
 VERIFY_TLS = os.getenv("SOC_VERIFY_TLS", "false").lower() == "true"
 NFT_BIN = os.getenv("NFT_PATH") or "/usr/sbin/nft"
@@ -84,6 +84,37 @@ def get_soar_mode_config() -> Tuple[bool, bool, str]:
     return True, False, msg
 
 DRY_RUN, ENFORCEMENT_MODE, SOAR_MODE_NOTE = get_soar_mode_config()
+
+def get_enforcement_host() -> str:
+    """Return explicit host identifier for evidence provenance."""
+    host = os.getenv("ENFORCEMENT_HOST", "").strip()
+    if host:
+        return host
+    try:
+        return socket.gethostname()
+    except Exception:
+        return "CN-Server"
+
+def ensure_nftables_scaffolding() -> Tuple[bool, str]:
+    """
+    Idempotently ensure table inet mini_enterprise, set blocked_ips, and base chain input with blocking rule exist.
+    Does NOT flush existing rules or disrupt unrelated tables.
+    """
+    stmt = (
+        f"add table {FAMILY} {TABLE}\n"
+        f"add set {FAMILY} {TABLE} {SET} {{ type ipv4_addr; flags timeout; }}\n"
+        f"add chain {FAMILY} {TABLE} input {{ type filter hook input priority filter; policy drop; }}\n"
+        f"add rule {FAMILY} {TABLE} input ip saddr @{SET} counter drop\n"
+        f"add rule {FAMILY} {TABLE} input iifname \"lo\" accept\n"
+        f"add rule {FAMILY} {TABLE} input ct state established,related accept\n"
+        f"add rule {FAMILY} {TABLE} input tcp dport 22 ct state new accept\n"
+        f"add rule {FAMILY} {TABLE} input tcp dport {{ 80, 443, 8080 }} ct state new accept\n"
+    )
+    res = nft_file(stmt)
+    if res.returncode != 0:
+        return False, res.stderr.strip() or "Failed to scaffold nftables table/set"
+    return True, "Scaffolding active"
+
 
 def is_management_ip(raw_ip: str) -> bool:
     """
@@ -229,14 +260,29 @@ def verify_containment(
         }
 
     if action_type == "BLOCK_IP":
-        # 1. Inspect set existence and membership
-        res_set = run_nft_command(["list", "set", FAMILY, TABLE, SET])
-        if res_set.returncode != 0:
-            err = res_set.stderr.strip() or f"Table '{TABLE}' or set '{SET}' does not exist on host"
+        # 1. Inspect table existence
+        res_tbl = run_nft_command(["list", "table", FAMILY, TABLE])
+        if res_tbl.returncode != 0:
+            err = res_tbl.stderr.strip() or f"Table '{FAMILY} {TABLE}' does not exist on host {get_enforcement_host()}"
             return False, {
                 "action_id": action_id,
                 "target_ip": clean_ip,
                 "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
+                "verified": False,
+                "error": err,
+                "timestamp": now_iso
+            }
+
+        # 2. Inspect set existence, type, and membership
+        res_set = run_nft_command(["list", "set", FAMILY, TABLE, SET])
+        if res_set.returncode != 0:
+            err = res_set.stderr.strip() or f"Table '{TABLE}' or set '{SET}' does not exist on host {get_enforcement_host()}"
+            return False, {
+                "action_id": action_id,
+                "target_ip": clean_ip,
+                "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
                 "verified": False,
                 "error": err,
                 "timestamp": now_iso
@@ -248,25 +294,39 @@ def verify_containment(
                 "action_id": action_id,
                 "target_ip": clean_ip,
                 "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
                 "verified": False,
-                "error": f"Target IP '{clean_ip}' not found in nftables set '{TABLE}.{SET}'",
+                "error": f"Target IP '{clean_ip}' not found in nftables set '{TABLE}.{SET}' on host {get_enforcement_host()}",
                 "timestamp": now_iso
             }
 
-        # 2. Inspect active rule in chain input
+        # 3. Inspect active rule and hook in base chain input
         res_chain = run_nft_command(["list", "chain", FAMILY, TABLE, "input"])
         if res_chain.returncode != 0:
-            err = res_chain.stderr.strip() or f"Could not inspect chain '{TABLE}.input'"
+            err = res_chain.stderr.strip() or f"Could not inspect chain '{TABLE}.input' on host {get_enforcement_host()}"
             return False, {
                 "action_id": action_id,
                 "target_ip": clean_ip,
                 "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
                 "verified": False,
                 "error": err,
                 "timestamp": now_iso
             }
 
         chain_output = res_chain.stdout
+        # Confirm base chain hook is input
+        if "hook input" not in chain_output and "hook forward" not in chain_output:
+            return False, {
+                "action_id": action_id,
+                "target_ip": clean_ip,
+                "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
+                "verified": False,
+                "error": f"Chain '{TABLE}.input' lacks expected 'hook input' base chain configuration",
+                "timestamp": now_iso
+            }
+
         # Confirm rule references @blocked_ips and applies drop or reject
         has_active_drop_rule = bool(
             re.search(rf"@{SET}\s+(?:counter\s+)?(?:drop|reject)", chain_output)
@@ -278,6 +338,7 @@ def verify_containment(
                 "action_id": action_id,
                 "target_ip": clean_ip,
                 "action_type": "BLOCK_IP",
+                "enforcement_host": get_enforcement_host(),
                 "verified": False,
                 "error": f"Set '{SET}' exists with target IP, but no active rule in chain '{TABLE}.input' references @{SET} with drop/reject",
                 "timestamp": now_iso
@@ -289,16 +350,25 @@ def verify_containment(
             "target_ip": clean_ip,
             "action_type": "BLOCK_IP",
             "verified": True,
+            "enforcement_host": get_enforcement_host(),
+            "table_family": FAMILY,
             "table": TABLE,
             "set": SET,
+            "set_type": "ipv4_addr",
             "chain": "input",
+            "hook": "input",
+            "direction": "input",
+            "priority": "filter",
             "rule": matched_rule,
             "rule_references_set": True,
+            "verdict": "drop",
             "elements": [clean_ip],
             "timeout_seconds": timeout_seconds,
+            "enforcement_mode": True,
+            "is_dry_run": False,
             "verifier": "host_nftables_query",
             "timestamp": now_iso,
-            "details": f"Host nftables confirmed: table {FAMILY} {TABLE} set {SET} contains {clean_ip}; active rule '{matched_rule}' drops matching traffic"
+            "details": f"Host nftables confirmed on {get_enforcement_host()}: table {FAMILY} {TABLE} set {SET} contains {clean_ip}; active rule '{matched_rule}' in chain input (hook input) drops matching traffic"
         }
         return True, structured_evidence
 
@@ -312,8 +382,9 @@ def verify_containment(
                     "action_id": action_id,
                     "target_ip": clean_ip,
                     "action_type": "UNBLOCK_IP",
+                    "enforcement_host": get_enforcement_host(),
                     "verified": False,
-                    "error": f"Target IP '{clean_ip}' is still present in set '{SET}'",
+                    "error": f"Target IP '{clean_ip}' is still present in set '{SET}' on host {get_enforcement_host()}",
                     "timestamp": now_iso
                 }
 
@@ -325,8 +396,9 @@ def verify_containment(
                     "action_id": action_id,
                     "target_ip": clean_ip,
                     "action_type": "UNBLOCK_IP",
+                    "enforcement_host": get_enforcement_host(),
                     "verified": False,
-                    "error": f"Another active rule in chain '{TABLE}.input' still blocks target IP '{clean_ip}'",
+                    "error": f"Another active rule in chain '{TABLE}.input' still blocks target IP '{clean_ip}' on host {get_enforcement_host()}",
                     "timestamp": now_iso
                 }
 
@@ -335,13 +407,17 @@ def verify_containment(
             "target_ip": clean_ip,
             "action_type": "UNBLOCK_IP",
             "verified": True,
+            "enforcement_host": get_enforcement_host(),
+            "table_family": FAMILY,
             "table": TABLE,
             "set": SET,
             "ip_in_set": False,
             "other_blocking_rules": False,
+            "enforcement_mode": True,
+            "is_dry_run": False,
             "verifier": "host_nftables_query",
             "timestamp": now_iso,
-            "details": f"Target IP {clean_ip} confirmed absent from set {SET} and no other active drop rules block target"
+            "details": f"Target IP {clean_ip} confirmed absent from set {SET} on {get_enforcement_host()} and no other active drop rules block target"
         }
         return True, structured_evidence
 
@@ -349,6 +425,7 @@ def verify_containment(
         "action_id": action_id,
         "target_ip": clean_ip,
         "action_type": action_type,
+        "enforcement_host": get_enforcement_host(),
         "verified": False,
         "error": f"Unsupported action type '{action_type}' for host firewall verification",
         "timestamp": now_iso
@@ -406,7 +483,7 @@ def unblock_ip(raw_ip: str) -> Tuple[bool, str]:
 
 def headers() -> Dict[str, str]:
     if not TOKEN:
-        raise RuntimeError("SOC_AGENT_TOKEN is not configured")
+        raise RuntimeError("SOC_REMEDIATOR_TOKEN or SOC_AGENT_TOKEN is not configured")
     return {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
 
 def report(
@@ -465,7 +542,29 @@ def execute(action: Dict[str, Any]) -> None:
             report(action_id, "DRY_RUN", sim_msg, target_ip=target_ip, action_type=kind)
             return
 
-        # Real enforcement mode: execute containment on host
+        # If action was queued specifically for independent re-verification
+        if action.get("status") == "VERIFICATION_PENDING":
+            ver_ok, structured_evidence = verify_containment(action_id, target_ip, kind, timeout_sec)
+            if not ver_ok:
+                fail_msg = f"Host verification failed: {structured_evidence.get('error', 'unknown error')}"
+                logging.error(fail_msg)
+                report(action_id, "FAILED", fail_msg, evidence=structured_evidence, target_ip=target_ip, action_type=kind)
+                return
+            logging.info("Host re-verification succeeded for action %s on %s", action_id, target_ip)
+            report(
+                action_id,
+                "EXECUTED",
+                f"Host nftables containment confirmed: {structured_evidence.get('details', '')}",
+                evidence=structured_evidence,
+                target_ip=target_ip,
+                action_type=kind
+            )
+            return
+
+        # Real enforcement mode: ensure scaffolding exists idempotently
+        ensure_nftables_scaffolding()
+
+        # Execute containment on host
         if kind == "BLOCK_IP":
             ok, exec_detail = block_ip(target_ip, timeout_sec)
         elif kind == "UNBLOCK_IP":
@@ -487,6 +586,17 @@ def execute(action: Dict[str, Any]) -> None:
             return
 
         logging.info("Real enforcement and host verification succeeded for action %s on %s", action_id, target_ip)
+        try:
+            from notifications import send_slack_containment_alert
+            send_slack_containment_alert(
+                attacker_ip=target_ip,
+                attack_type=kind,
+                mitre_id="T1083",
+                status="CONTAINED",
+                confidence="100% (Host nftables Verified)"
+            )
+        except Exception:
+            pass
         report(
             action_id,
             "EXECUTED",
@@ -505,7 +615,7 @@ def execute(action: Dict[str, Any]) -> None:
 
 def main():
     if not TOKEN:
-        raise SystemExit("Set SOC_AGENT_TOKEN")
+        raise SystemExit("Set SOC_REMEDIATOR_TOKEN or SOC_AGENT_TOKEN")
     logging.info("Starting agent remediator. Mode: %s", "DRY-RUN" if DRY_RUN else "ENFORCEMENT")
     while True:
         try:

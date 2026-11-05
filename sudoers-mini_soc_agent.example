@@ -1,5 +1,6 @@
-# Example only; NOT a production-safe direct nft permission.
-# Prefer a root-owned helper that permits only validated block/unblock operations.
-# If direct nft access is required for a disposable lab, validate with visudo:
-# agent_user ALL=(root) NOPASSWD: /usr/sbin/nft
-# This grants broad firewall-modification capability. Do not deploy as-is.
+# Mini Enterprise SOC Remediator Sudoers Configuration
+# Install to: /etc/sudoers.d/mini_soc_agent on CN-Server (192.168.31.91)
+# Validate syntax with: sudo visudo -cf /etc/sudoers.d/mini_soc_agent
+
+# Allow socadmin user to invoke /usr/sbin/nft without password for containment automation:
+socadmin ALL=(root) NOPASSWD: /usr/sbin/nft
