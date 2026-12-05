@@ -562,9 +562,11 @@ def evaluate_action_proportionality(
     else:
         duration_result = recovery = "NOT_APPLICABLE"
 
-    if (upstream_assessment is not None or isinstance(observations, (EvidenceReliabilityAssessment, SourceAttributionAssessment))
-            or isinstance(evidence_context, (EvidenceReliabilityAssessment, SourceAttributionAssessment))
-            or isinstance(attribution_context, (EvidenceReliabilityAssessment, SourceAttributionAssessment))):
+    if upstream_assessment is not None or any(
+        type(value) is assessment_type
+        for value in (observations, evidence_context, attribution_context)
+        for assessment_type in (EvidenceReliabilityAssessment, SourceAttributionAssessment)
+    ):
         hard.add(Finding.UPSTREAM_ASSESSMENT_REJECTED)
 
     if policy is None:
@@ -669,6 +671,8 @@ def evaluate_action_proportionality(
                 if disruptive:
                     hard.add(Finding.PROTECTED_TARGET)
         if Finding.UPSTREAM_ASSESSMENT_REJECTED not in hard:
+            if not any(type(observations) is kind for kind in (dict, list, tuple, EvidenceObservation)):
+                raise ValueError("invalid evidence input type")
             snapshot, evidence_digest = _evidence_snapshot(observations)
             registry = _registry_snapshot(evidence_context)
             context_digest = _context_fingerprint(registry, attribution_context)

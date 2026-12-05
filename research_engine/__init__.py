@@ -87,7 +87,15 @@ from .enforcement_verification import (
     verification_binding_digest,
 )
 
+from .research_pipeline import (
+    PipelineCase, PipelineContext, PipelineRequest, PipelineResult, ProvenanceBinding, SimulationContext,
+    SourceProvenance, StageFinding, evaluate_research_batch, evaluate_research_pipeline, pipeline_evidence_digest,
+)
+
 __all__ = [
+    "PipelineCase", "PipelineContext", "PipelineRequest", "PipelineResult", "ProvenanceBinding",
+    "SimulationContext", "SourceProvenance", "StageFinding", "evaluate_research_batch",
+    "evaluate_research_pipeline", "pipeline_evidence_digest",
     "CheckStatus",
     "ContradictionFinding",
     "DuplicateFinding",

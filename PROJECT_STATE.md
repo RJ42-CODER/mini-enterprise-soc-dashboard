@@ -69,19 +69,25 @@ The E5 review baseline passed all 242 tests in 0.926 seconds. Six deterministic 
 ## Known limitations
 
 - E1 assumes correctly provisioned sensor keys, hosts, collectors, and trust domains and bounded clock skew. Key management and independently verified authentication mechanisms beyond HMAC are outside E1.
-- **Pending cross-engine compatibility issue.** When authenticated observations in one bundle use IPv4 and IPv4-mapped IPv6 spellings for the same source, E1 compares the source literals and rejects the bundle. E2 normalizes the addresses for reporting and preserves the E1 rejection. A coordinated normalization change and compatibility tests remain pending. E1 implementation and tests were unchanged in this milestone.
+- **Cross-engine compatibility deferred until after the competition.** When authenticated observations in one bundle use IPv4 and IPv4-mapped IPv6 spellings for the same source, E1 compares the source literals and rejects the bundle. E2 normalizes the addresses for reporting and preserves the E1 rejection. The owner approved retaining this behavior and the three downstream test expectations for Phase 6.
 - Replay detection and cross-observation contradictions are scoped to one bundle. Connected grouping can reduce the reported corroboration count when collectors overlap transitively. Bundle construction and evidence correlation remain separate concerns.
 - E2 assumes accurate independently provisioned asset mappings, proxy correlations, sensor source semantics, and synchronized clocks. It does not ingest live inventory, resolve per-flow NAT or proxy chains, or establish malicious intent or containment suitability.
 - E3 assumes independently provisioned reviews and exact capability attestations, reliable clocks, and complete current inventory, dependency, and withdrawal records. An offline evaluation cannot discover an omitted revocation. E3 supports single-IP proposals, refuses known collateral impact, and does not verify live expiry, recovery, or rollback outcomes. The E1 address-normalization limitation is preserved and covered by an E3 regression test.
 - E4 assumes authenticated independent producers and complete current authorization snapshots. Public decision and replay fingerprints are descriptive and do not prove identity or consumption. Cross-request replay prevention and live authorization are outside E4. The E1 mixed IPv4 and IPv4-mapped IPv6 rejection remains unchanged and is covered by an E4 regression.
 - E5 assumes independently provisioned observer keys and lineage, current snapshots, a complete service inventory, synchronized clocks and honest measurements. Shared or compromised observers can affect outcomes. Deduplication is local to one verification run and does not prevent cross-request replay. E5 does not verify actual enforcement or recovery.
-- The E4 review reproduced a direct E3 boundary limitation where an arbitrary root object's `__class__` callback could run before evidence validation. E4 rejects unsupported root input types before invoking E3. E3 remains unchanged, and untrusted objects must cross the application boundary as plain data.
+- Phase 6 reproduced and corrected the direct E3 root `__class__` callback issue using exact-type checks before snapshotting. Untrusted transport data must still cross an application boundary as plain data. The research evaluator is not an in-process sandbox for hostile Python code.
 - Synthetic unit tests verify the covered rules. Comparative operational effectiveness, disruption rates, and scientific novelty have not been established.
+
+## Phase 6 integration and verified test result
+
+The unified offline pipeline projects E1–E5 findings into redacted JSON for one case or a bounded batch. It requires an independently supplied provenance binding, keeps dataset ground truth out of the decision input, reuses upstream safety decisions, and accepts only explicitly supplied synthetic E5 observations. The SOC capability audit and minimal competition implementation path are in [the Phase 6 design](research_docs/Unified_Research_Pipeline_Design.md). No application runtime was started or verified.
+
+The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression failed before the fix. The final `python -m unittest discover -s research_tests -v` run on Windows with Python 3.13.15 passed 263 tests in 1.036 seconds, including 29 E1, 49 E2, 69 E3, 57 E4, 46 E5, and 13 Phase 6 tests. Python 3.12 was unavailable locally. Tests were synthetic and no experiment, replay, live lab or dataset result was measured. Phase 6 remains uncommitted.
 
 ## Pending roadmap
 
-1. Cross-engine integration and security compatibility review.
-2. AICI capability audit and analyst investigation functionality.
+1. Validate and commit the Phase 6 offline pipeline milestone.
+2. Implement the minimum read-only analyst investigation functionality identified by the AICI audit.
 3. ARDB-v1 synthetic benchmark generation.
 4. CICIDS2017 public dataset evaluation.
 5. Dataset Replay Lab.
@@ -107,6 +113,6 @@ Report detection performance separately from defensive decision correctness. Pub
 
 ## Approved supporting workstream — AICI (pending)
 
-Analyst Investigation and Contextual Intelligence (AICI) is a proposed supporting workstream for explainable, provenance-aware SOC investigations. It preserves the research title and five-engine architecture. The approved module sequence is I1 Alert Explanation Engine, I2 Historical Event Intelligence, I3 Evidence-backed IP Reputation, I4 Incident Timeline and Correlation, I5 Automated Analyst Investigation Report, and I6 Analyst Feedback and Reviewed History. The capability audit and implementation remain pending separate authorization.
+Analyst Investigation and Contextual Intelligence (AICI) is a proposed supporting workstream for explainable, provenance-aware SOC investigations. It preserves the research title and five-engine architecture. The approved module sequence is I1 Alert Explanation Engine, I2 Historical Event Intelligence, I3 Evidence-backed IP Reputation, I4 Incident Timeline and Correlation, I5 Automated Analyst Investigation Report, and I6 Analyst Feedback and Reviewed History. Phase 6 completed the static [capability audit](research_docs/Unified_Research_Pipeline_Design.md#aici-capability-matrix). Implementation remains pending.
 
 Future AICI outputs must distinguish verified facts, reported claims, inferences, unknowns, and reviewed analyst dispositions. Retain provenance, evidence references, and correction history. Report missing intelligence as `UNKNOWN`. Deduplicate telemetry and account for time-bounded IP ownership. Historical counts and external reputation do not establish current malicious intent, and unverified history must never raise E1 reliability or bypass E1, E2, E3, or future E4 requirements. Private lab IPs must not receive fabricated external intelligence. Any research contribution remains subject to a literature review and experimental validation.
