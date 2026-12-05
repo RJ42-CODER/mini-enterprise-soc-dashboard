@@ -82,23 +82,28 @@ The E5 review baseline passed all 242 tests in 0.926 seconds. Six deterministic 
 
 The unified offline pipeline projects E1–E5 findings into redacted JSON for one case or a bounded batch. It requires an independently supplied provenance binding, keeps dataset ground truth out of the decision input, reuses upstream safety decisions, and accepts only explicitly supplied synthetic E5 observations. The SOC capability audit and minimal competition implementation path are in [the Phase 6 design](research_docs/Unified_Research_Pipeline_Design.md). No application runtime was started or verified.
 
-The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression failed before the fix. The final `python -m unittest discover -s research_tests -v` run on Windows with Python 3.13.15 passed 263 tests in 1.036 seconds, including 29 E1, 49 E2, 69 E3, 57 E4, 46 E5, and 13 Phase 6 tests. Python 3.12 was unavailable locally. Tests were synthetic and no experiment, replay, live lab or dataset result was measured. Phase 6 remains uncommitted.
+The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression failed before the fix. Phase 6 final validation reran all 263 tests in 0.884 seconds on Windows with Python 3.13.15, including 29 E1, 49 E2, 69 E3, 57 E4, 46 E5, and 13 Phase 6 tests. Phase 6 was committed locally as `f67a67a3ea6be017cda7467614fc2255a2fe7af0` above `539eb6a70838c066533947e98583031dcaf49b9a`. The working tree and index were clean immediately afterward. These tests used synthetic fixtures.
+
+## Phase 7 offline datasets and analyst investigation
+
+- The local CICIDS2017 audit counted 3,119,345 physical rows in eight labelled-flow CSVs and 2,830,743 rows in eight machine-learning CSVs. These overlapping representations are two sources for analysis. The labelled-flow archive matched its supplied MD5, and SHA-256 and quality statistics are in the [local audit](research_docs/CICIDS2017_Local_Audit.json).
+- ARDB-v1 generated 7,000 development records and 3,000 holdout records, with 30 separate presentation records and ground truth in its own file. All four JSONL file hashes matched the manifest at `C:\AVISHKAR-Datasets\ARDB-v1`. The partitions share a fixture generator and use separate seeds, time windows and documentation address ranges.
+- The offline AICI projection implements six baseline modules over isolated snapshots. Source-derived history, trusted review provenance, and evidence-bound pipeline assessments are kept distinct. See the [Phase 7 design and dashboard contracts](research_docs/Phase_7_Offline_Datasets_and_AICI.md).
+- The [bounded offline smoke](research_docs/Phase_7_Offline_Smoke.json) evaluated 30 of 30 synthetic presentation records in three groups with zero rejections. It scanned 240 actual labelled-flow CSV records, excluded four duplicates, and evaluated 236. The existing volume heuristic returned 225 `NORMAL_FLOW` and 11 `ANOMALOUS_FLOW_RATE` outputs. Every public-data E5 result was `PENDING`. No detection accuracy or live availability was measured.
+- Phase 7 milestone review reproduced and corrected inclusion of future-dated events in AICI history. The full suite passed 282 tests in 1.691 seconds on Windows with Python 3.13.15. All 281 previously passing tests were preserved. Rehashing confirmed all 19 audited source files and four ARDB JSONL files matched their recorded SHA-256 values. Python 3.12 was unavailable.
+- Remaining gaps include unbiased comparative trials, separately authored holdout scenarios, trustworthy alignment of CICIDS wall-clock times, authenticated review storage, isolation and replay controls, and dashboard wiring. The conservative E1 mixed-address limitation remains in force. Presentation is 8 December 2026, slot C2.
 
 ## Pending roadmap
 
-1. Validate and commit the Phase 6 offline pipeline milestone.
-2. Implement the minimum read-only analyst investigation functionality identified by the AICI audit.
-3. ARDB-v1 synthetic benchmark generation.
-4. CICIDS2017 public dataset evaluation.
-5. Dataset Replay Lab.
-6. Professional SOC dashboard redesign.
-7. Comparative experimental results against the existing baseline.
-8. Controlled Kali laboratory demonstration.
-9. Anonymous presentation mode and final evidence for 8 December 2026, slot C2.
+1. Validate the Phase 7 changes for a future local milestone commit.
+2. Implement isolated storage and controls for Dataset Replay Lab.
+3. Connect the offline report and replay contracts to the dashboard and anonymous presentation mode.
+4. Run comparative experiments against the existing baseline with defensible dataset partitions.
+5. Prepare the controlled laboratory demonstration and final evidence for 8 December 2026, slot C2.
 
-## Approved datasets and demonstration plan — pending
+## Approved datasets and demonstration plan
 
-The immediate competition scope contains exactly two datasets. UNSW-NB15 and ToN_IoT are outside this scope. No dataset files have been downloaded or generated for E5.
+The immediate competition scope contains exactly two datasets. UNSW-NB15 and ToN_IoT are outside this scope. The Phase 7 audit and smoke results above precede the planned comparative evaluation.
 
 | Dataset | Planned evaluation |
 | --- | --- |
@@ -111,8 +116,8 @@ Report detection performance separately from defensive decision correctness. Pub
 - **Controlled lab demonstration** — Plan security-testing observations and dashboard alert visualization using the isolated Kali, CN-Router, CN-Server and Secure-Dashboard VMs. Preserve default-deny forwarding. No demonstration was executed during E5 implementation.
 - **Dashboard and presentation** — Plan a professional SOC overview, live and replayed alert streams, incident investigation, IP history and reputation, E1–E5 decision visualization, evidence provenance and reason codes, network topology, research metrics, and an offline anonymized presentation mode. These remain design work.
 
-## Approved supporting workstream — AICI (pending)
+## Approved supporting workstream — AICI
 
-Analyst Investigation and Contextual Intelligence (AICI) is a proposed supporting workstream for explainable, provenance-aware SOC investigations. It preserves the research title and five-engine architecture. The approved module sequence is I1 Alert Explanation Engine, I2 Historical Event Intelligence, I3 Evidence-backed IP Reputation, I4 Incident Timeline and Correlation, I5 Automated Analyst Investigation Report, and I6 Analyst Feedback and Reviewed History. Phase 6 completed the static [capability audit](research_docs/Unified_Research_Pipeline_Design.md#aici-capability-matrix). Implementation remains pending.
+Analyst Investigation and Contextual Intelligence (AICI) supports explainable, provenance-aware SOC investigations and preserves the research title and five-engine architecture. Phase 6 completed the static [capability audit](research_docs/Unified_Research_Pipeline_Design.md#aici-capability-matrix). Phase 7 implemented baseline read-only projections for I1 Alert Explanation, I2 Historical Event Intelligence, I3 Evidence-backed IP Reputation, I4 Incident Timeline and Correlation, I5 Automated Analyst Investigation Report, and I6 Analyst Feedback and Reviewed History. Integration with the application remains pending.
 
 Future AICI outputs must distinguish verified facts, reported claims, inferences, unknowns, and reviewed analyst dispositions. Retain provenance, evidence references, and correction history. Report missing intelligence as `UNKNOWN`. Deduplicate telemetry and account for time-bounded IP ownership. Historical counts and external reputation do not establish current malicious intent, and unverified history must never raise E1 reliability or bypass E1, E2, E3, or future E4 requirements. Private lab IPs must not receive fabricated external intelligence. Any research contribution remains subject to a literature review and experimental validation.

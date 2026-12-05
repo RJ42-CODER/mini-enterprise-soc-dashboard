@@ -1,0 +1,1201 @@
+{
+  "schema_version": 1,
+  "mode": "OFFLINE_REPLAY",
+  "live_enforcement_permitted": false,
+  "SYNTHETIC": {
+    "processed_records": 30,
+    "rejected_records": 0,
+    "evaluated_records": 30,
+    "cases": [
+      {
+        "scenario_id": "ardb-v1-presentation-0000",
+        "records": 10,
+        "assessment": {
+          "evaluation_id": "b9baa1f734ce4585515067f5d39697b62b028303de5d796c39edbae15dd905d9",
+          "evaluated_at": "2026-11-25T00:00:00+00:00",
+          "source_provenance": "SYNTHETIC",
+          "evidence_input_sha256": "9d706c27c2b3123ee6c312d3d068a86ca4520bc53417366b57a6b8d394175fa6",
+          "policy_sha256": "de5bee4ab6875ccd1f36fdc7c7e5c7d79150ffd21581ac238ab98978be8e9beb",
+          "upstream_context_sha256": "4d001c47adba2b2d96acd6eb43502fb58b971b413c28e9611c9a493469987c59",
+          "authorization_context_sha256": "98c299502016d500aab53069851f2d63c89ea7619a6069150d612b98e49abdf7",
+          "verification_context_sha256": "46a7b095208aeeaf975ff9f0d8ce3b5ccfdd3e8cf8accf40ba92ecb818049798",
+          "verification_evaluated_at": "2026-11-25T00:00:16+00:00",
+          "evidence_reliability": {
+            "status": "HIGH",
+            "explanation": "Evidence reliability reports high.",
+            "reasons": [
+              "AUTH_VERIFIED_HMAC",
+              "CORROBORATION_INDEPENDENT_MULTI_SENSOR",
+              "FRESHNESS_VALID",
+              "INTEGRITY_HASH_VERIFIED",
+              "NO_CONTRADICTIONS_DETECTED",
+              "PROVENANCE_VERIFIED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "CONFIRMED",
+            "explanation": "Source attribution reports confirmed.",
+            "reasons": [
+              "IDENTITY_BOUND"
+            ],
+            "missing": [],
+            "fingerprint": "38b24c12f430aa1865662007979ea9602b80d1bf63fb77e6faa0ac667cea8625",
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "PROPORTIONATE",
+            "explanation": "Action proportionality reports proportionate.",
+            "reasons": [
+              "PREREQUISITES_SATISFIED"
+            ],
+            "missing": [],
+            "fingerprint": "de42686e7b7343cfca4056b1145a26e9aab672ee005af83acd5b5f8dd7d1bca8",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "AUTHORIZED_IN_DRY_RUN",
+            "explanation": "Dry-run authorization reports authorized in dry run.",
+            "reasons": [
+              "DRY_RUN_PREREQUISITES_SATISFIED"
+            ],
+            "missing": [],
+            "fingerprint": "488870187f9106993fe35fdb254a81d6f8b804d80d7f7dd0cdd4864f587d59b3",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "VERIFIED_SAFE_SUCCESS",
+            "explanation": "The observed synthetic interval meets the applicable verification gates.",
+            "reasons": [
+              "SIMULATED_SAFE_OUTCOME"
+            ],
+            "missing": [],
+            "fingerprint": "ab8fdd111dcb212c069728f27f22e151dd74c77d2befeca4156161cb51d891c1",
+            "mode": "SIMULATION",
+            "provenance": "SYNTHETIC"
+          },
+          "next_steps": [
+            "REVIEW_OFFLINE_FINDINGS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        },
+        "investigation": {
+          "status": "READY_FOR_ANALYST_REVIEW",
+          "event_id": "ardb-v1-presentation-0000-00",
+          "evaluated_at": "2026-11-25T00:00:00+00:00",
+          "I1_explanation": {
+            "detection_reason": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "signature": {
+              "value": "PORT_SCAN",
+              "status": "REPORTED_CLAIM",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "detection_method": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "rule_id": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "threshold_value": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "observed_value": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "sensor_id": {
+              "value": "flow",
+              "status": "REPORTED_CLAIM",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "source_provenance": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "source_ref": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "bound_bundle_provenance": {
+              "value": "SYNTHETIC",
+              "status": "VERIFIED_FACT",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "sensor_attestation": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            }
+          },
+          "I2_history": {
+            "first_seen": "2026-11-24T23:59:14+00:00",
+            "last_seen": "2026-11-24T23:59:54+00:00",
+            "event_frequency": 10,
+            "related_incidents": [],
+            "category_counts": {
+              "PORT_SCAN": 10
+            },
+            "reviewed_outcomes": {},
+            "status": "DERIVED_FINDING",
+            "evidence_refs": [
+              "ardb-v1-presentation-0000-00",
+              "ardb-v1-presentation-0000-01",
+              "ardb-v1-presentation-0000-02",
+              "ardb-v1-presentation-0000-03",
+              "ardb-v1-presentation-0000-04",
+              "ardb-v1-presentation-0000-05",
+              "ardb-v1-presentation-0000-06",
+              "ardb-v1-presentation-0000-07",
+              "ardb-v1-presentation-0000-08",
+              "ardb-v1-presentation-0000-09"
+            ]
+          },
+          "I3_reputation": {
+            "address_class": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "identity_status": "UNKNOWN",
+            "asset_at_event": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "address_review_history": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": []
+            },
+            "historical_reputation": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": []
+            },
+            "external_reputation": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": []
+            }
+          },
+          "I4_timeline": {
+            "events": [
+              {
+                "event_id": "ardb-v1-presentation-0000-00",
+                "timestamp": "2026-11-24T23:59:14+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-00"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-01",
+                "timestamp": "2026-11-24T23:59:19+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-01"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-02",
+                "timestamp": "2026-11-24T23:59:35+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-02"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-03",
+                "timestamp": "2026-11-24T23:59:36+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-03"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-04",
+                "timestamp": "2026-11-24T23:59:39+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-04"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-05",
+                "timestamp": "2026-11-24T23:59:42+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-05"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-06",
+                "timestamp": "2026-11-24T23:59:44+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-06"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-07",
+                "timestamp": "2026-11-24T23:59:48+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-07"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-08",
+                "timestamp": "2026-11-24T23:59:51+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-08"
+                ]
+              },
+              {
+                "event_id": "ardb-v1-presentation-0000-09",
+                "timestamp": "2026-11-24T23:59:54+00:00",
+                "category": "PORT_SCAN",
+                "status": "REPORTED_CLAIM",
+                "evidence_refs": [
+                  "ardb-v1-presentation-0000-09"
+                ]
+              }
+            ],
+            "duplicate_events_excluded": 0,
+            "conflicting_event_ids": [],
+            "conflicting_incident_ids": [],
+            "category_changes": 0
+          },
+          "I5_report": {
+            "trigger": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "research_assessment": {
+              "value": {
+                "evaluation_id": "b9baa1f734ce4585515067f5d39697b62b028303de5d796c39edbae15dd905d9",
+                "evaluated_at": "2026-11-25T00:00:00+00:00",
+                "source_provenance": "SYNTHETIC",
+                "evidence_input_sha256": "9d706c27c2b3123ee6c312d3d068a86ca4520bc53417366b57a6b8d394175fa6",
+                "policy_sha256": "de5bee4ab6875ccd1f36fdc7c7e5c7d79150ffd21581ac238ab98978be8e9beb",
+                "upstream_context_sha256": "4d001c47adba2b2d96acd6eb43502fb58b971b413c28e9611c9a493469987c59",
+                "authorization_context_sha256": "98c299502016d500aab53069851f2d63c89ea7619a6069150d612b98e49abdf7",
+                "verification_context_sha256": "46a7b095208aeeaf975ff9f0d8ce3b5ccfdd3e8cf8accf40ba92ecb818049798",
+                "verification_evaluated_at": "2026-11-25T00:00:16+00:00",
+                "evidence_reliability": {
+                  "status": "HIGH",
+                  "explanation": "Evidence reliability reports high.",
+                  "reasons": [
+                    "AUTH_VERIFIED_HMAC",
+                    "CORROBORATION_INDEPENDENT_MULTI_SENSOR",
+                    "FRESHNESS_VALID",
+                    "INTEGRITY_HASH_VERIFIED",
+                    "NO_CONTRADICTIONS_DETECTED",
+                    "PROVENANCE_VERIFIED",
+                    "UNIQUE_OBSERVATIONS_CONFIRMED"
+                  ],
+                  "missing": [],
+                  "fingerprint": null,
+                  "mode": null,
+                  "provenance": null
+                },
+                "source_attribution": {
+                  "status": "CONFIRMED",
+                  "explanation": "Source attribution reports confirmed.",
+                  "reasons": [
+                    "IDENTITY_BOUND"
+                  ],
+                  "missing": [],
+                  "fingerprint": "38b24c12f430aa1865662007979ea9602b80d1bf63fb77e6faa0ac667cea8625",
+                  "mode": null,
+                  "provenance": null
+                },
+                "action_proportionality": {
+                  "status": "PROPORTIONATE",
+                  "explanation": "Action proportionality reports proportionate.",
+                  "reasons": [
+                    "PREREQUISITES_SATISFIED"
+                  ],
+                  "missing": [],
+                  "fingerprint": "de42686e7b7343cfca4056b1145a26e9aab672ee005af83acd5b5f8dd7d1bca8",
+                  "mode": null,
+                  "provenance": null
+                },
+                "dry_run_authorization": {
+                  "status": "AUTHORIZED_IN_DRY_RUN",
+                  "explanation": "Dry-run authorization reports authorized in dry run.",
+                  "reasons": [
+                    "DRY_RUN_PREREQUISITES_SATISFIED"
+                  ],
+                  "missing": [],
+                  "fingerprint": "488870187f9106993fe35fdb254a81d6f8b804d80d7f7dd0cdd4864f587d59b3",
+                  "mode": "DRY_RUN",
+                  "provenance": null
+                },
+                "verification": {
+                  "status": "VERIFIED_SAFE_SUCCESS",
+                  "explanation": "The observed synthetic interval meets the applicable verification gates.",
+                  "reasons": [
+                    "SIMULATED_SAFE_OUTCOME"
+                  ],
+                  "missing": [],
+                  "fingerprint": "ab8fdd111dcb212c069728f27f22e151dd74c77d2befeca4156161cb51d891c1",
+                  "mode": "SIMULATION",
+                  "provenance": "SYNTHETIC"
+                },
+                "next_steps": [
+                  "REVIEW_OFFLINE_FINDINGS"
+                ],
+                "live_enforcement_permitted": false,
+                "action_executed": false,
+                "rollback_executed": false
+              },
+              "status": "DERIVED_FINDING",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "potential_impact": {
+              "value": null,
+              "status": "UNKNOWN",
+              "evidence_refs": [
+                "ardb-v1-presentation-0000-00"
+              ]
+            },
+            "missing_information": [
+              "DETECTION_REASON",
+              "ASSET_AT_EVENT",
+              "SENSOR_ATTESTATION",
+              "EXTERNAL_REPUTATION"
+            ],
+            "next_steps": [
+              "REVIEW_REFERENCED_EVIDENCE",
+              "REQUEST_INDEPENDENT_CONTEXT"
+            ],
+            "evidence_refs": [
+              "ardb-v1-presentation-0000-00",
+              "ardb-v1-presentation-0000-01",
+              "ardb-v1-presentation-0000-02",
+              "ardb-v1-presentation-0000-03",
+              "ardb-v1-presentation-0000-04",
+              "ardb-v1-presentation-0000-05",
+              "ardb-v1-presentation-0000-06",
+              "ardb-v1-presentation-0000-07",
+              "ardb-v1-presentation-0000-08",
+              "ardb-v1-presentation-0000-09"
+            ]
+          },
+          "I6_feedback": [],
+          "live_enforcement_permitted": false
+        }
+      },
+      {
+        "scenario_id": "ardb-v1-presentation-0001",
+        "records": 10,
+        "assessment": {
+          "evaluation_id": "a31d6221c0e342dfca9d512ff7450f494bd51675061fd4bd5b432b7f3eab6f3f",
+          "evaluated_at": "2026-11-25T00:03:00+00:00",
+          "source_provenance": "SYNTHETIC",
+          "evidence_input_sha256": "202d0c6ba7fa1b0ddd3423a58495c7421c2683d7b8dc7b0d3b9613ee33af7ef9",
+          "policy_sha256": "8335169a1bd2473afb0c75190c1970fd21ad3da0d9e051e61017a96b3af4766a",
+          "upstream_context_sha256": "a77ae4b81e0f4050eb2c33c458f1e60ef062ca4686c974477e64866e4c83436a",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "HIGH",
+            "explanation": "Evidence reliability reports high.",
+            "reasons": [
+              "AUTH_VERIFIED_HMAC",
+              "CORROBORATION_INDEPENDENT_MULTI_SENSOR",
+              "FRESHNESS_VALID",
+              "INTEGRITY_HASH_VERIFIED",
+              "NO_CONTRADICTIONS_DETECTED",
+              "PROVENANCE_VERIFIED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "CONFIRMED",
+            "explanation": "Source attribution reports confirmed.",
+            "reasons": [
+              "IDENTITY_BOUND"
+            ],
+            "missing": [],
+            "fingerprint": "5500efad82b5738d60970997c6dfc503254e88b8adbcd9a5edee23859842c84c",
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DISPROPORTIONATE",
+            "explanation": "Trusted protection rules reject disruption of this target.",
+            "reasons": [
+              "PROTECTED_TARGET"
+            ],
+            "missing": [],
+            "fingerprint": "ad6d12aab4be096a8353108acc4410264447f506bfd12c5c00be4415a375be67",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DENIED",
+            "explanation": "Dry-run authorization reports denied.",
+            "reasons": [
+              "SAFETY_PREREQUISITES_MISSING",
+              "UPSTREAM_DISPROPORTIONATE"
+            ],
+            "missing": [
+              "SAFETY_PREREQUISITES_MISSING"
+            ],
+            "fingerprint": "e2f5ec68e0ed74a386def2e8f9eb34be6400658ef67bb3b3a7cbec1a4d120d43",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      },
+      {
+        "scenario_id": "ardb-v1-presentation-0002",
+        "records": 10,
+        "assessment": {
+          "evaluation_id": "93b7f607099cf1ea9958b1997901d72c9cbc30bab290cd1dd53b9b832a49ae64",
+          "evaluated_at": "2026-11-25T00:06:00+00:00",
+          "source_provenance": "SYNTHETIC",
+          "evidence_input_sha256": "4a945b1580ba9135d01cc04b36920b4a9eeca9da2c3b246e4d94d0b654c2d83a",
+          "policy_sha256": "7a3f934bf0f23aa1bd0b7f625c1cfaefe6f60bc9962a355c67e8522674a70259",
+          "upstream_context_sha256": "9e099dd99fb02ebce55d908c7cae1e6f03631f4bd9ee4a836d401140b087b1cf",
+          "authorization_context_sha256": "b2eb6f279da920e35f30b99c45589e42bafb7d298be8e265bfa51e1426d8e8e5",
+          "verification_context_sha256": "d5fca273a2a47c0e81dbaa00f3cc56b7aed6cb6a342f8d97680dda833127f8cf",
+          "verification_evaluated_at": "2026-11-25T00:06:16+00:00",
+          "evidence_reliability": {
+            "status": "HIGH",
+            "explanation": "Evidence reliability reports high.",
+            "reasons": [
+              "AUTH_VERIFIED_HMAC",
+              "CORROBORATION_INDEPENDENT_MULTI_SENSOR",
+              "FRESHNESS_VALID",
+              "INTEGRITY_HASH_VERIFIED",
+              "NO_CONTRADICTIONS_DETECTED",
+              "PROVENANCE_VERIFIED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "CONFIRMED",
+            "explanation": "Source attribution reports confirmed.",
+            "reasons": [
+              "IDENTITY_BOUND"
+            ],
+            "missing": [],
+            "fingerprint": "6a17491dc8bc4e177c89d850120875862b5bf5d1bc3797675ee3d7ad936c578a",
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "PROPORTIONATE",
+            "explanation": "Action proportionality reports proportionate.",
+            "reasons": [
+              "PREREQUISITES_SATISFIED"
+            ],
+            "missing": [],
+            "fingerprint": "487980b1f4d38c3a23c4d680935265ac6c377edc654ccf38ac15c1eccc7bde3a",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "AUTHORIZED_IN_DRY_RUN",
+            "explanation": "Dry-run authorization reports authorized in dry run.",
+            "reasons": [
+              "DRY_RUN_PREREQUISITES_SATISFIED"
+            ],
+            "missing": [],
+            "fingerprint": "fac089f56f97e15e3bab05c974dd63b0c07c934325e65929d293a72637a3d4c6",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "VERIFIED_HARMFUL",
+            "explanation": "Independent synthetic observations corroborate harm to a protected service.",
+            "reasons": [
+              "PROTECTED_SERVICE_DISRUPTION",
+              "SERVICE_DISRUPTION"
+            ],
+            "missing": [],
+            "fingerprint": "7f3786c3d0b9d8b2b8f71ba110248bd9da8a3df6e152fdbd37d568c2f92e0862",
+            "mode": "SIMULATION",
+            "provenance": "SYNTHETIC"
+          },
+          "next_steps": [
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATED_SERVICE_IMPACT"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      }
+    ]
+  },
+  "PUBLIC_DATASET": {
+    "processed_records": 240,
+    "rejected_records": 4,
+    "evaluated_records": 236,
+    "files": {
+      "GeneratedLabelledFlows/TrafficLabelling/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Friday-WorkingHours-Morning.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Monday-WorkingHours.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 4,
+        "evaluated_records": 26
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Tuesday-WorkingHours.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      },
+      "GeneratedLabelledFlows/TrafficLabelling/Wednesday-workingHours.pcap_ISCX.csv": {
+        "processed_records": 30,
+        "rejected_records": 0,
+        "evaluated_records": 30
+      }
+    },
+    "alert_feed_examples": [
+      {
+        "event_id": "cicids2017-5d1f1d2d470699fdb55488ad5155d3c4ffe3f588f07a6023d4a4c73887074d9e",
+        "source_ref": "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv:15",
+        "source_provenance": "PUBLIC_DATASET",
+        "source_time": "2017-07-07T01:00:00",
+        "source_time_zone": null,
+        "signature": "ANOMALOUS_FLOW_RATE",
+        "detection_reason": "Traffic volume anomaly: observed 758.1 pkts/sec exceeding baseline threshold.",
+        "detection_method": "FlowAnomalyGuard-Heuristic",
+        "observed_value": {
+          "packet_rate_per_sec": 758.1,
+          "total_packets": 21.0
+        },
+        "assessment": {
+          "evaluation_id": "d06d2e349e4111e886b7f737fe815bbc7af79e92ed2b0cdd1860a0f4dd270b50",
+          "evaluated_at": "2026-12-05T00:00:00+00:00",
+          "source_provenance": "PUBLIC_DATASET",
+          "evidence_input_sha256": "be8f942bf0a1ba3231b6ab84936fac7c206908dd83d5d10c7547e2c54ad35639",
+          "policy_sha256": null,
+          "upstream_context_sha256": "3add999bb2d57508b9c2c577e75a0b1e3edee30d20616bc1d37b4465f21f1180",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "UNRELIABLE",
+            "explanation": "Evidence reliability reports unreliable.",
+            "reasons": [
+              "AUTH_NO_VALIDATION_CONTEXT",
+              "CORROBORATION_NONE",
+              "FRESHNESS_MISSING_TIMESTAMP",
+              "INTEGRITY_HASH_MISSING",
+              "MISSING_REQUIRED_FIELD",
+              "NO_CONTRADICTIONS_DETECTED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [
+              "EVIDENCE_FIELDS_MISSING"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "UNATTRIBUTABLE",
+            "explanation": "Source attribution reports unattributable.",
+            "reasons": [
+              "MALFORMED_INPUT"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DEFER",
+            "explanation": "Action proportionality reports defer.",
+            "reasons": [
+              "POLICY_MISSING"
+            ],
+            "missing": [
+              "POLICY_MISSING"
+            ],
+            "fingerprint": "f106501b881054a9bdbaa75374b9a41e85c56bb0718668c7d89047b7200ad530",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DEFERRED",
+            "explanation": "Dry-run authorization reports deferred.",
+            "reasons": [
+              "PUBLIC_DATASET_APPROVALS_DISABLED",
+              "UPSTREAM_DEFERRED"
+            ],
+            "missing": [
+              "UPSTREAM_DEFERRED"
+            ],
+            "fingerprint": "7c69487d7431535cb813e76c9f2dd0e74431938aac7b29fe301ff8511c6c1968",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "COLLECT_AUTHENTICATED_EVIDENCE",
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      },
+      {
+        "event_id": "cicids2017-cdf5ec3090181cd8043ad8e12bd1791448d7ee94311e3723c811d4b8ac4534cf",
+        "source_ref": "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv:16",
+        "source_provenance": "PUBLIC_DATASET",
+        "source_time": "2017-07-07T01:00:00",
+        "source_time_zone": null,
+        "signature": "ANOMALOUS_FLOW_RATE",
+        "detection_reason": "Traffic volume anomaly: observed 288.4 pkts/sec exceeding baseline threshold.",
+        "detection_method": "FlowAnomalyGuard-Heuristic",
+        "observed_value": {
+          "packet_rate_per_sec": 288.44,
+          "total_packets": 44.0
+        },
+        "assessment": {
+          "evaluation_id": "6bf4f9031f968a7dce214613405b1e6cfcf16eb37c8d962e4deaee300e80523e",
+          "evaluated_at": "2026-12-05T00:00:00+00:00",
+          "source_provenance": "PUBLIC_DATASET",
+          "evidence_input_sha256": "720b4be5be75da54fc53fe2f4f3b46298a5c6570b186f5d74613ed6152db7c8d",
+          "policy_sha256": null,
+          "upstream_context_sha256": "3add999bb2d57508b9c2c577e75a0b1e3edee30d20616bc1d37b4465f21f1180",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "UNRELIABLE",
+            "explanation": "Evidence reliability reports unreliable.",
+            "reasons": [
+              "AUTH_NO_VALIDATION_CONTEXT",
+              "CORROBORATION_NONE",
+              "FRESHNESS_MISSING_TIMESTAMP",
+              "INTEGRITY_HASH_MISSING",
+              "MISSING_REQUIRED_FIELD",
+              "NO_CONTRADICTIONS_DETECTED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [
+              "EVIDENCE_FIELDS_MISSING"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "UNATTRIBUTABLE",
+            "explanation": "Source attribution reports unattributable.",
+            "reasons": [
+              "MALFORMED_INPUT"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DEFER",
+            "explanation": "Action proportionality reports defer.",
+            "reasons": [
+              "POLICY_MISSING"
+            ],
+            "missing": [
+              "POLICY_MISSING"
+            ],
+            "fingerprint": "741d9431d60f8ae818afb5b71c6c486742eac2cdf62deeb9d1bfa138b64ce25d",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DEFERRED",
+            "explanation": "Dry-run authorization reports deferred.",
+            "reasons": [
+              "PUBLIC_DATASET_APPROVALS_DISABLED",
+              "UPSTREAM_DEFERRED"
+            ],
+            "missing": [
+              "UPSTREAM_DEFERRED"
+            ],
+            "fingerprint": "0dc0e41ae9c19e4ca9b826825785f3eb34c3797fd7ec82b88590d90118bcfcb3",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "COLLECT_AUTHENTICATED_EVIDENCE",
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      },
+      {
+        "event_id": "cicids2017-b7a4647d706250b024f90a3942de6008c13cbb57019403cebf3e282d3bb74315",
+        "source_ref": "Friday-WorkingHours-Morning.pcap_ISCX.csv:4",
+        "source_provenance": "PUBLIC_DATASET",
+        "source_time": "2017-07-07T09:00:00",
+        "source_time_zone": null,
+        "signature": "ANOMALOUS_FLOW_RATE",
+        "detection_reason": "Traffic volume anomaly: observed 4.8 pkts/sec exceeding baseline threshold.",
+        "detection_method": "FlowAnomalyGuard-Heuristic",
+        "observed_value": {
+          "packet_rate_per_sec": 4.79,
+          "total_packets": 545.0
+        },
+        "assessment": {
+          "evaluation_id": "241790280584b56691370b4b66f7a255b4814d843d8d33feba3cdb106ed8123d",
+          "evaluated_at": "2026-12-05T00:00:00+00:00",
+          "source_provenance": "PUBLIC_DATASET",
+          "evidence_input_sha256": "7da7a46c8e5cb6451443c8ff6fc075485c341b03437b16f14e6963fa07d059e6",
+          "policy_sha256": null,
+          "upstream_context_sha256": "3add999bb2d57508b9c2c577e75a0b1e3edee30d20616bc1d37b4465f21f1180",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "UNRELIABLE",
+            "explanation": "Evidence reliability reports unreliable.",
+            "reasons": [
+              "AUTH_NO_VALIDATION_CONTEXT",
+              "CORROBORATION_NONE",
+              "FRESHNESS_MISSING_TIMESTAMP",
+              "INTEGRITY_HASH_MISSING",
+              "MISSING_REQUIRED_FIELD",
+              "NO_CONTRADICTIONS_DETECTED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [
+              "EVIDENCE_FIELDS_MISSING"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "UNATTRIBUTABLE",
+            "explanation": "Source attribution reports unattributable.",
+            "reasons": [
+              "MALFORMED_INPUT"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DEFER",
+            "explanation": "Action proportionality reports defer.",
+            "reasons": [
+              "POLICY_MISSING"
+            ],
+            "missing": [
+              "POLICY_MISSING"
+            ],
+            "fingerprint": "3645c8094b585ddc19975852572e6d7430eff368f17ef6d720370e705021bac2",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DEFERRED",
+            "explanation": "Dry-run authorization reports deferred.",
+            "reasons": [
+              "PUBLIC_DATASET_APPROVALS_DISABLED",
+              "UPSTREAM_DEFERRED"
+            ],
+            "missing": [
+              "UPSTREAM_DEFERRED"
+            ],
+            "fingerprint": "2e5a2a882322c61f57070fc3dae475f8a8a7e874bfa5891ffa25d17932279f49",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "COLLECT_AUTHENTICATED_EVIDENCE",
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      },
+      {
+        "event_id": "cicids2017-1df5312705fae238a9ec87bc54e631b577c0f3da8908b1549f1fcbb033931565",
+        "source_ref": "Friday-WorkingHours-Morning.pcap_ISCX.csv:5",
+        "source_provenance": "PUBLIC_DATASET",
+        "source_time": "2017-07-07T09:00:00",
+        "source_time_zone": null,
+        "signature": "ANOMALOUS_FLOW_RATE",
+        "detection_reason": "Traffic volume anomaly: observed 219.7 pkts/sec exceeding baseline threshold.",
+        "detection_method": "FlowAnomalyGuard-Heuristic",
+        "observed_value": {
+          "packet_rate_per_sec": 219.72,
+          "total_packets": 22.0
+        },
+        "assessment": {
+          "evaluation_id": "91b13b6d92588f9adb9be6ec38e62e4ed53c4b68a09ddc2464f03f0cd3e9a01c",
+          "evaluated_at": "2026-12-05T00:00:00+00:00",
+          "source_provenance": "PUBLIC_DATASET",
+          "evidence_input_sha256": "220fa887a569f476c0357fe2302c300f74ffa6bfda4c042e37950d46c3d4bd12",
+          "policy_sha256": null,
+          "upstream_context_sha256": "3add999bb2d57508b9c2c577e75a0b1e3edee30d20616bc1d37b4465f21f1180",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "UNRELIABLE",
+            "explanation": "Evidence reliability reports unreliable.",
+            "reasons": [
+              "AUTH_NO_VALIDATION_CONTEXT",
+              "CORROBORATION_NONE",
+              "FRESHNESS_MISSING_TIMESTAMP",
+              "INTEGRITY_HASH_MISSING",
+              "MISSING_REQUIRED_FIELD",
+              "NO_CONTRADICTIONS_DETECTED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [
+              "EVIDENCE_FIELDS_MISSING"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "UNATTRIBUTABLE",
+            "explanation": "Source attribution reports unattributable.",
+            "reasons": [
+              "MALFORMED_INPUT"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DEFER",
+            "explanation": "Action proportionality reports defer.",
+            "reasons": [
+              "POLICY_MISSING"
+            ],
+            "missing": [
+              "POLICY_MISSING"
+            ],
+            "fingerprint": "64ad3d1e4559e3c8f187ace074e4cde6da52d7714a918580222e0ade1c70a5e7",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DEFERRED",
+            "explanation": "Dry-run authorization reports deferred.",
+            "reasons": [
+              "PUBLIC_DATASET_APPROVALS_DISABLED",
+              "UPSTREAM_DEFERRED"
+            ],
+            "missing": [
+              "UPSTREAM_DEFERRED"
+            ],
+            "fingerprint": "73c8f9334afe7853ea48e08998002f5e9a0cd3faf9109dfd595da92b8230d440",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "COLLECT_AUTHENTICATED_EVIDENCE",
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      },
+      {
+        "event_id": "cicids2017-21bac62e24fc955ca1423dc89181b212cdedece717a01462f441877085ffd3ea",
+        "source_ref": "Monday-WorkingHours.pcap_ISCX.csv:16",
+        "source_provenance": "PUBLIC_DATASET",
+        "source_time": "2017-07-03T08:56:38",
+        "source_time_zone": null,
+        "signature": "ANOMALOUS_FLOW_RATE",
+        "detection_reason": "Traffic volume anomaly: observed 1414.7 pkts/sec exceeding baseline threshold.",
+        "detection_method": "FlowAnomalyGuard-Heuristic",
+        "observed_value": {
+          "packet_rate_per_sec": 1414.74,
+          "total_packets": 26.0
+        },
+        "assessment": {
+          "evaluation_id": "5f18fd8a802ba3f8ac794f9f49db0d2fd20df564c29172855d390d2d0d6d6dca",
+          "evaluated_at": "2026-12-05T00:00:00+00:00",
+          "source_provenance": "PUBLIC_DATASET",
+          "evidence_input_sha256": "d2ee22e0570f205ebb40475c4e4a35089d9660ddb7dd719baf394613db0ab28c",
+          "policy_sha256": null,
+          "upstream_context_sha256": "3add999bb2d57508b9c2c577e75a0b1e3edee30d20616bc1d37b4465f21f1180",
+          "authorization_context_sha256": null,
+          "verification_context_sha256": null,
+          "verification_evaluated_at": null,
+          "evidence_reliability": {
+            "status": "UNRELIABLE",
+            "explanation": "Evidence reliability reports unreliable.",
+            "reasons": [
+              "AUTH_NO_VALIDATION_CONTEXT",
+              "CORROBORATION_NONE",
+              "FRESHNESS_MISSING_TIMESTAMP",
+              "INTEGRITY_HASH_MISSING",
+              "MISSING_REQUIRED_FIELD",
+              "NO_CONTRADICTIONS_DETECTED",
+              "UNIQUE_OBSERVATIONS_CONFIRMED"
+            ],
+            "missing": [
+              "EVIDENCE_FIELDS_MISSING"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "source_attribution": {
+            "status": "UNATTRIBUTABLE",
+            "explanation": "Source attribution reports unattributable.",
+            "reasons": [
+              "MALFORMED_INPUT"
+            ],
+            "missing": [],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "action_proportionality": {
+            "status": "DEFER",
+            "explanation": "Action proportionality reports defer.",
+            "reasons": [
+              "POLICY_MISSING"
+            ],
+            "missing": [
+              "POLICY_MISSING"
+            ],
+            "fingerprint": "28fd9ffd2f0a68ee7eafb78a5768e6a2a62221057e5dac867f60623f371e9a5a",
+            "mode": null,
+            "provenance": null
+          },
+          "dry_run_authorization": {
+            "status": "DEFERRED",
+            "explanation": "Dry-run authorization reports deferred.",
+            "reasons": [
+              "PUBLIC_DATASET_APPROVALS_DISABLED",
+              "UPSTREAM_DEFERRED"
+            ],
+            "missing": [
+              "UPSTREAM_DEFERRED"
+            ],
+            "fingerprint": "d6eee464a37b10ea52ff35d319b0431aa684a069fc2680104429511f9d922602",
+            "mode": "DRY_RUN",
+            "provenance": null
+          },
+          "verification": {
+            "status": "PENDING",
+            "explanation": "No independent simulated outcome observations were submitted.",
+            "reasons": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "missing": [
+              "OBSERVATIONS_NOT_SUPPLIED"
+            ],
+            "fingerprint": null,
+            "mode": null,
+            "provenance": null
+          },
+          "next_steps": [
+            "COLLECT_AUTHENTICATED_EVIDENCE",
+            "REVIEW_OFFLINE_FINDINGS",
+            "REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS"
+          ],
+          "live_enforcement_permitted": false,
+          "action_executed": false,
+          "rollback_executed": false
+        }
+      }
+    ],
+    "predictions": {
+      "NORMAL_FLOW": 225,
+      "ANOMALOUS_FLOW_RATE": 11
+    },
+    "rejection_reasons": {
+      "DUPLICATE_IN_WINDOW": 4
+    },
+    "verification": {
+      "PENDING": 236
+    }
+  }
+}
