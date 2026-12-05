@@ -1,0 +1,41 @@
+# Phase E2 — Source Attribution Engine
+
+E2 evaluates whether a proposed defensive target IP can be associated with the source asset for a specific security evidence bundle at a supplied time. The output describes source identity. Malicious intent, containment suitability, action authorization, and enforcement lie outside the evaluator's decision.
+
+## Inputs and trust boundaries
+
+- `evaluate_source_attribution` accepts plain observation dictionaries or exact `EvidenceObservation` instances, individually or in a list or tuple, plus a proposed target IP and explicit timezone-aware evaluation time. The E1 `TrustedValidationContext` supplies sensor authentication and lineage. The separate `AttributionValidationContext` supplies IP-to-asset associations, event-specific proxy resolutions, an activity binding, and protected IP labels.
+- The caller is responsible for provisioning both contexts from trusted control-plane sources. E2 structurally validates records and checks conflicts and timing. It assumes the inventory and proxy correlations were independently validated before they were supplied. Context belonging to an observation or embedded in telemetry has no authority.
+- The caller must use E1 `source_ip` for the observed network peer and `target_ip` for the observed destination. E2 records recognized claimed-source IPs separately and ignores forwarded headers, self-reported device identities, and trust flags for attribution, including claims carried inside a signed payload. Header chains and arbitrary claim strings are not parsed as identities. Reporting sensor IDs and the proposed containment target have separate output fields.
+- The evaluator uses `ipaddress` for literal validation and normalization. IPv4-mapped IPv6 addresses are represented as IPv4. Hostnames, CIDR ranges, and scoped IPv6 literals are rejected. E1 runs its own existing checks first, so representations that cause E1 to report a contradiction remain insufficient even if the addresses could normalize to the same value in E2.
+
+## Evidence binding and evaluation
+
+1. Copy plain JSON-shaped evidence before normalization and use that snapshot for E1, digests, attribution, and claim diagnostics. Reject custom scalar and container types instead of calling their copy or coercion hooks. Run E1 at the E2 evaluation time using the trusted E1 context. A supplied assessment cannot substitute for evidence or that context. `LOW` and `UNRELIABLE` fail the E2 gate. Positive attribution additionally requires each observation's E1 `eligible_for_corroboration` flag, including verified sensor lineage and freshness.
+2. Compute the SHA-256 of the concatenated sorted E1 canonical payload digests for the same snapshots. Each digest is fixed-width hexadecimal, and duplicate observations are represented in the bundle digest. E2 reports the digest alongside its normalized target and exact UTC evaluation time. The digest describes the E1 canonical payloads. It does not cover transport wrappers, claim fields outside the canonical core, or trusted configuration, and the assessment is not a signed authorization artifact.
+3. Require a single observed source IP across the bundle and a usable timestamp for each observation. Evidence dated after evaluation cannot support an E2 identity even where the E1 clock-skew allowance applies. E1 cross-observation contradictions retain their original effect. Compare the proposed target to the directly observed source or, where applicable, the independently resolved proxy client.
+4. Require a unique asset identity and address role with continuous coverage from the earliest observation through evaluation. Association windows are UTC half-open intervals `[valid_from, valid_until)`. Adjacent or overlapping records for the same asset and role can cover the interval. Exact duplicates add no support. Incomplete coverage, current records that do not reach the evidence time, expired records, and future-only records cannot establish identity. Different assets or roles within the window create ambiguity, with a distinct finding for nonoverlapping dynamic reassignment.
+5. Shared and NAT addresses are ambiguous even when the inventory names the shared endpoint. A registered reverse proxy requires an independently supplied `ProxyResolution` for every observation. Each resolution keys on the normalized proxy IP and the exact E1 canonical digest. At least one record per observation must continuously cover the event through evaluation. Conflicting client associations anywhere in that interval block attribution, even if the conflicting record has expired by evaluation time. The resolved client requires its own continuous, unique asset association. A shared, NAT, or second proxy endpoint cannot establish a resolved client identity.
+6. Before assigning a positive tier for multiple distinct digests, require an exact match with `AttributionValidationContext.activity_digests`, the trusted correlator's set of observations for one activity. The correlator must determine membership independently of the submitted bundle. Matching source IPs, similar timestamps, and an E1 `HIGH` result cannot establish this relationship by themselves. Duplicate digests and permutations do not change membership.
+7. Look up protection for the proposed target independently of evidence reliability, identity, or reported verdict. `PROTECTED` means a trusted entry exists, `NOT_LISTED` means an explicitly supplied inventory lacks the entry, and `UNVERIFIED` includes cases where the inventory is omitted (`None`). None of these statuses grants permission to act.
+
+## Tier invariants
+
+| Tier | Rule |
+| --- | --- |
+| `CONFIRMED` | E1 is `HIGH`, every observation is eligible, the trusted activity binding matches for multiple distinct digests, and the proposed target matches the uniquely bound direct source or independently resolved client with continuous asset coverage. |
+| `PROBABLE` | The same identity and target requirements hold, with `MODERATE` E1 evidence. |
+| `AMBIGUOUS` | The E1 gate passes, but the activity binding is missing or mismatched, or topology or competing records make identity nonunique or unresolved. Examples include shared IPs, NAT, dynamic reassignment, conflicting associations, and unresolved or conflicting proxy resolutions. |
+| `UNATTRIBUTABLE` | A prerequisite fails, including malformed input or context, insufficient E1 evidence, missing observed source or validation context, a future observation, missing or invalid association coverage, or target mismatch. An E1 rejection takes priority over downstream ambiguity. |
+
+The tier and stable reason codes follow these rules without weighted scoring. Output collections and the bundle digest are order-independent. `CONFIRMED` describes the strongest supported asset association under the supplied inputs. It grants no permission to act.
+
+## Verification scope and limitations
+
+The tests use fictional assets, documentation-range addresses, synthetic HMAC keys, and fixed clocks. They exercise deterministic decision behavior without accessing live infrastructure. E2 does not ingest or authenticate live inventory, verify a user's identity, prove the sensor observed an unspoofed peer, resolve per-flow NAT, or traverse proxy chains. Correct provisioning, topology labels, correlation records, sensor semantics, and synchronized clocks are design assumptions. Comparative lab validation remains pending.
+
+The review separately reproduced an E1 false negative when two authenticated observations used IPv4 and IPv4-mapped IPv6 spellings for the same address. E1 compares the literal source strings before E2 normalization. E2 retains the E1 rejection and reports the normalized source. E1 was outside the patch scope.
+
+## Resource bounds
+
+E2 accepts at most 256 observations and 4,096 records across the attribution context. Evidence copying has a depth limit of 32 and a 1,048,576-unit aggregate budget, counting nodes, string characters, and integer bits. This is a work bound rather than a byte or peak-memory guarantee. Asset interval checks sort once and scan the relevant history. Duplicate proxy lookups are collapsed within one evaluation. Callers must still bound request-body parsing, trusted E1 registry size, trusted label lengths, and concurrent evaluations. No throughput or memory benchmark was performed.
