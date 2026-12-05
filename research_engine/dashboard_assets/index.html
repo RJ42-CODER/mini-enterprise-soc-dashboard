@@ -3,21 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SOC Research Lab</title>
+  <title>RESILIENT SOC | Research Lab</title>
   <link rel="stylesheet" href="/lab.css">
+  <link rel="stylesheet" href="/resilient.css">
+  <script defer src="/resilient.js"></script>
   <script defer src="/lab.js"></script>
 </head>
-<body>
-  <header class="top"><div><strong>SOC Research Lab</strong><span class="badge">Offline · dry-run only</span></div><div class="mode-links"><a id="operational-link" href="http://127.0.0.1:8443/" target="_blank" rel="noopener noreferrer">Operational SOC</a> <button id="disconnect" hidden>Disconnect</button></div></header>
+<body class="resilient research-mode">
+  <header class="top"><div class="lab-brand"><button id="nav-toggle" aria-controls="lab-navigation" aria-expanded="true" aria-label="Toggle research navigation" hidden>☰</button><span class="rs-brand"><span class="rs-brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3l8 3v5c0 4-3 8-8 10-5-2-8-6-8-10V6z"/><path d="m8 12 3 3 5-6"/></svg></span>RESILIENT SOC</span><span class="badge">Dry-run</span></div><div class="mode-links"><div id="mode-switch" class="rs-mode-switch" role="group" aria-label="Dashboard mode"><a id="operational-link" href="http://127.0.0.1:8443/" target="_blank" rel="noopener noreferrer">Operational SOC</a><span aria-current="page">Research</span></div><button id="disconnect" hidden>Disconnect</button></div></header>
   <main>
     <form id="login" class="panel login">
-      <h1>Connect to Research Lab</h1>
+      <h1>Research session</h1>
       <label>One-run token <input id="token" type="password" required autocomplete="off"></label>
       <button class="primary">Connect</button>
     </form>
     <p id="notice" role="status" aria-live="polite"></p>
     <div id="workspace" class="workspace" hidden>
-      <nav aria-label="Research Lab sections">
+      <nav id="lab-navigation" aria-label="Research Lab sections">
         <button data-view="overview">Overview</button><button data-view="replay">Replay Lab</button>
         <button data-view="investigation">Investigation</button><button data-view="identity">IP Intelligence</button>
         <button data-view="decisions">E1–E5 Decisions</button><button data-view="report">Report</button>
@@ -25,34 +27,38 @@
         <button data-view="presentation">Presentation Mode</button>
       </nav>
       <div class="content">
-        <section id="overview" class="view"><h1>SOC overview</h1><div id="metrics" class="metrics"></div><section class="panel"><h2>Replay timeline</h2><div id="timeline"></div></section></section>
+        <section id="overview" class="view"><h1>Research overview</h1><div id="metrics" class="metrics"></div><div id="overview-charts" class="rs-charts"></div><section class="panel"><h2>Replay timeline</h2><div id="timeline"><p class="muted">Select a dataset in Replay Lab to see activity.</p></div></section></section>
         <section id="replay" class="view" hidden>
           <h1>Dataset Replay Lab</h1>
-          <div class="panel">
-            <div class="row"><label>Local dataset <select id="dataset"></select></label><button id="load" class="primary">Preview dataset</button></div>
-            <form id="upload" class="row"><label>Flow dataset <input type="file" id="file" accept=".csv,.json,.jsonl" required></label><button>Upload</button></form>
-            <p id="metadata" class="muted">Select a dataset.</p>
+          <div class="replay-layout">
+          <div class="panel replay-console">
+            <div class="dataset-setup"><div><h2>Choose data</h2><div class="row"><label>Local dataset <select id="dataset"></select></label><button id="load" class="primary">Validate &amp; preview</button></div></div>
+            <form id="upload"><div id="drop-zone" class="drop-zone"><strong>Drop a flow dataset</strong><small>CSV, JSON or JSONL · up to 2 MiB</small><label for="file">Browse files</label><input id="file" type="file" accept=".csv,.json,.jsonl"></div><p id="upload-file" class="muted">No file selected</p><button id="upload-submit" disabled>Validate upload</button></form></div>
+            <dl class="dataset-status"><div><dt>Selected</dt><dd id="selected-dataset">None</dd></div><div><dt>Validated</dt><dd id="metadata">None</dd></div><div><dt>Replay</dt><dd id="replay-state">No active replay</dd></div></dl>
             <div class="row controls"><button data-action="start" class="primary">Start</button><button data-action="pause">Pause</button><button data-action="resume">Resume</button><button data-action="stop">Stop</button><button data-action="reset">Reset</button><label>Events per second <select id="speed"><option>1</option><option>2</option><option selected>5</option><option>10</option><option>20</option></select></label></div>
             <label>Progress <progress id="progress" value="0" max="1"></progress></label><p id="counts"></p>
           </div>
-          <section class="panel"><h2>Event stream</h2><div id="feed"></div></section>
+          <section class="panel replay-stream"><h2>Event stream</h2><div class="replay-kpis" aria-label="Replay record counts"><div>Processed<strong id="kpi-processed">—</strong></div><div>Remaining<strong id="kpi-remaining">—</strong></div><div>Rejected<strong id="kpi-rejected">—</strong></div><div title="Duplicates are included in rejected records">Duplicates<strong id="kpi-duplicates">—</strong></div></div><div class="row"><label>Search events <input type="search" id="event-filter" placeholder="Signature, IP or event ID"></label><label>Event type <select id="event-kind"><option value="">All types</option><option value="DETECTED_ALERT">Detected alerts</option><option value="RAW_FLOW">Raw flows</option><option value="SYNTHETIC_SCENARIO_EVENT">Synthetic events</option></select></label></div><div id="feed"><p class="muted">No replay loaded.</p></div></section>
+          </div>
         </section>
         <section id="investigation" class="view" hidden><h1>Incident investigation</h1><div id="incident" class="panel"></div></section>
-        <section id="identity" class="view" hidden><h1>IP intelligence</h1><div id="history" class="panel"></div></section>
-        <section id="decisions" class="view" hidden><h1>Research decision intelligence</h1><div id="stages" class="stage-grid"></div></section>
+        <section id="identity" class="view" hidden><h1>IP intelligence</h1><div id="history-chart" class="rs-charts"></div><div id="history" class="panel"></div></section>
+        <section id="decisions" class="view" hidden><h1>Research decisions</h1><p class="muted">Select a stage to inspect its recorded assessment.</p><div id="stages" class="pipeline" role="tablist" aria-label="Assessment stages"></div><section id="stage-details" class="panel stage-details" aria-live="polite">Select a replayed event or research case.</section></section>
         <section id="report" class="view" hidden><h1>Investigation report</h1><div class="row"><button id="copy">Copy anonymized JSON</button><button id="export">Export anonymized JSON</button></div><div id="report-data" class="panel"></div></section>
-        <section id="analytics" class="view" hidden><h1>Research analytics</h1><div id="analytics-data" class="panel"></div><button id="evaluation">Show offline ground-truth totals</button><div id="labels" class="panel" hidden></div></section>
+        <section id="analytics" class="view" hidden><h1>Research analytics</h1><div id="analytics-charts" class="rs-charts"></div><div id="analytics-data" class="panel"></div><button id="evaluation">Show offline ground-truth totals</button><div id="labels" class="panel" hidden></div></section>
         <section id="topology" class="view" hidden><h1>Network topology</h1><p>Configured VirtualBox topology · Live status unmeasured</p>
-          <div class="topology" aria-label="Three isolated segments connected through CN-Router">
+          <svg class="rs-topology" viewBox="0 0 540 150" role="img" aria-label="Configured CN-Router links to the guest, employee and server networks; live traffic unmeasured"><path d="M270 53v25H88v23M270 78v23M270 78h182v23"/><rect x="201" y="9" width="138" height="43" rx="8"/><text x="270" y="35" text-anchor="middle">CN-Router</text><rect x="19" y="101" width="138" height="41" rx="8"/><text x="88" y="126" text-anchor="middle">Guest</text><rect x="201" y="101" width="138" height="41" rx="8"/><text x="270" y="126" text-anchor="middle">Employee</text><rect x="383" y="101" width="138" height="41" rx="8"/><text x="452" y="126" text-anchor="middle">Server</text></svg>
+          <div class="topology" aria-label="Configured subnets and assets">
             <div class="panel router"><h2>CN-Router</h2><p>Default-deny forwarding</p></div>
             <div class="panel"><h2>Guest</h2><code>192.168.10.0/24</code><p>Kali · <code>192.168.10.10</code></p></div>
             <div class="panel"><h2>Employee</h2><code>192.168.20.0/24</code><p>Reserved</p></div>
             <div class="panel"><h2>Server</h2><code>192.168.30.0/24</code><p>CN-Server · <code>192.168.30.10</code></p><p>Secure-Dashboard · <code>192.168.30.20</code></p></div>
           </div>
         </section>
-        <section id="presentation" class="view" hidden><h1>Slot C2</h1><p class="muted">Attack-Resilient Automated Defence: Preventing Unintended Network Disruption in Enterprise Security Systems</p><div class="row"><button id="demo" class="primary">Start 30-record synthetic demonstration</button><button id="exit-demo">Exit presentation</button></div><p id="demo-progress" aria-live="polite"></p><div id="demo-cases" class="stage-grid"></div></section>
+        <section id="presentation" class="view" hidden><span class="slot-label">Slot C2</span><h1>Attack-Resilient Automated Defence: Preventing Unintended Network Disruption in Enterprise Security Systems</h1><div class="row"><button id="demo" class="primary">Start 30-record synthetic demonstration</button><button id="demo-reset" disabled>Reset</button><button id="fullscreen">Fullscreen</button><button id="exit-demo">Exit presentation</button></div><label>Evidence replay <progress id="presentation-progress" max="30" value="0"></progress></label><p id="demo-progress" class="muted" aria-live="polite">Synthetic evidence · dry-run decisions only</p><div class="replay-kpis presentation-kpis"><div>Records replayed<strong id="demo-records">0</strong></div><div>Completed cases<strong id="demo-completed">0</strong></div><div>Rejected<strong id="demo-rejected">0</strong></div></div><div id="demo-cases" class="stage-grid"></div></section>
       </div>
     </div>
   </main>
+  <dialog id="incident-drawer" aria-labelledby="drawer-title"><div class="drawer-header"><h2 id="drawer-title">Replay investigation</h2><form method="dialog"><button aria-label="Close investigation">Close</button></form></div><div id="drawer-facts"></div><div class="row"><button id="drawer-investigation">Full investigation</button><button id="drawer-decisions">Decision walkthrough</button></div></dialog>
 </body>
 </html>

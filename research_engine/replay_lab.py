@@ -133,7 +133,7 @@ class Replay:
         case_key = focus.get('incident_id', focus['event_id'])
         case = self.cases.get(case_key)
         result, evidence = (None, ()) if not case or case[0] > self.cursor else case[1:3]
-        reference = case[3] if case and self.provenance == 'SYNTHETIC' else datetime.now(timezone.utc)
+        reference = case[3] if case else datetime.now(timezone.utc)
         history = [{key: value for key, value in item.items() if key != 'kind'} for item in visible]
         incidents = [{'incident_id': key, 'source_ip': item['source_ip']} for key in {row.get('incident_id') for row in visible}
                      if key for item in [next(row for row in visible if row.get('incident_id') == key)]]
@@ -146,7 +146,30 @@ class Replay:
                 investigation['I5_report']['potential_impact'] = bound['I5_report']['potential_impact']
                 if bound['I5_report']['research_assessment']['value'] is not None:
                     investigation['I5_report']['missing_information'].remove('RESEARCH_ASSESSMENT')
-        return {'event': focus, 'assessment': result.to_dict() if result else None, 'investigation': investigation}
+        applicability = {}
+        if result and result.source_provenance == 'PUBLIC_DATASET':
+            if (focus.get('source_wall_time') and focus.get('source_time_zone') is None
+                and result.source_attribution.reasons == ('MALFORMED_INPUT',)
+                and 'FRESHNESS_MISSING_TIMESTAMP' in result.evidence_reliability.reasons
+                and 'EVIDENCE_FIELDS_MALFORMED' not in result.evidence_reliability.missing):
+                applicability['source_attribution'] = {
+                    'code': 'OBSERVATION_UTC_UNAVAILABLE',
+                    'explanation': 'The source record has a wall-clock time with no verified UTC offset. '
+                                   'E2 requires a UTC observation time to bind source identity to evidence.'}
+            if 'POLICY_MISSING' in result.action_proportionality.reasons:
+                applicability['action_proportionality'] = {
+                    'code': 'MONITORING_POLICY_UNAVAILABLE',
+                    'explanation': 'The proposal is passive monitoring. No trusted monitoring policy was supplied for E3. '
+                                   'Viewing the record does not require action approval.'}
+            if 'PUBLIC_DATASET_APPROVALS_DISABLED' in result.dry_run_authorization.reasons:
+                applicability['dry_run_authorization'] = {
+                    'code': 'PUBLIC_FLOW_REVIEW_ONLY',
+                    'explanation': 'The public record is available for offline review. No containment approval is supplied.'}
+        scope = None if not result else {
+            'kind': 'CASE_BUNDLE' if case_key != focus['event_id'] else 'SINGLE_EVENT',
+            'id': case_key, 'observation_count': len(evidence)}
+        return {'event': focus, 'assessment': result.to_dict() if result else None, 'investigation': investigation,
+                'assessment_applicability': applicability, 'assessment_scope': scope}
 
 
 class ReplayLab:
@@ -235,12 +258,12 @@ class ReplayLab:
                                                      'source_wall_time', 'source_time_zone', 'telemetry')}
             event['source_provenance'] = provenance
             if provenance == 'PUBLIC_DATASET':
-                prediction, result = _public_assessment(event, model, clock)
+                prediction, result, observation = _public_assessment(event, model, clock)
                 event['signature'] = prediction.predicted_category
                 is_alert = prediction.predicted_category == 'ANOMALOUS_FLOW_RATE'
                 event.update(detection_method=model.model_name, detection_reason=prediction.explanation,
                              observed_value=prediction.evidence, threshold_value={'rate_gt': 200, 'packets_gt': 500} if is_alert else None)
-                replay.cases[event['event_id']] = (len(replay.rows) + 1, result, (), clock)
+                replay.cases[event['event_id']] = (len(replay.rows) + 1, result, (observation,), clock)
             else:
                 is_alert = False
                 event['signature'] = 'FLOW_OBSERVATION'

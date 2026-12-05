@@ -51,7 +51,7 @@ def _public_assessment(event, model, reference_time):
     context = PipelineContext(ProvenanceBinding(pipeline_evidence_digest([observation]), SourceProvenance.PUBLIC_DATASET))
     proposal = ProposedAction(ActionKind.LOG_MONITOR, (event["source_ip"],))
     result = evaluate_research_pipeline(PipelineRequest([observation], proposal), context, reference_time=reference_time)
-    return prediction, result
+    return prediction, result, observation
 
 
 def run_offline_smoke(cicids_root: Path, ardb_root: Path, *, per_file: int = 30) -> dict:
@@ -88,7 +88,7 @@ def run_offline_smoke(cicids_root: Path, ardb_root: Path, *, per_file: int = 30)
                 rejected[row.rejection] += 1
                 counts["rejected_records"] += 1
                 continue
-            prediction, result = _public_assessment(row.event, model, clock)
+            prediction, result, _ = _public_assessment(row.event, model, clock)
             counts["evaluated_records"] += 1
             predictions[prediction.predicted_category] += 1
             verified[result.verification.status] += 1

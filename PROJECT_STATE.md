@@ -110,10 +110,17 @@ The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression fai
 
 ## Phase 9 operational SOC modernization
 
-- Phase 8 was committed locally as `780a6154c037fac715e78770f9f517c842fc85d5`. Phase 9 remains uncommitted.
+- Phase 8 was committed locally as `780a6154c037fac715e78770f9f517c842fc85d5`. The reviewed Phase 9 milestone was committed locally as `6bc2187e7259b5c3fd51d3bbe19248d5b12bd370` after both isolated suites passed.
 - The [Phase 9 audit and launch guide](research_docs/Phase_9_Operational_SOC.md) distinguishes corrected example settings from runtime evidence and records legacy firewall and service migration work.
 - The operational UI now presents stored counters, receipt status, configured topology, AICI history and an evidence-linked advisory with no trusted provenance. The Research Lab retains separate storage, credentials and presentation mode. A source-only loopback preview is available using `python -B -m research_tests.run_isolated_soc --preview`.
 - Windows Python 3.13.15 passed 293 research tests and 165 isolated operational tests. No live network service health or containment outcomes were measured.
+
+## Phase 10 RESILIENT SOC
+
+- Both modes use the shared offline design while retaining separate origins, credentials and stores. The [Phase 10 guide](research_docs/Phase_10_Resilient_SOC.md) records controls, chart sources, the Slot C2 workflow and anonymized screenshots.
+- The isolated Phase 10 test suites passed 293 research tests and 165 operational tests on Windows with Python 3.13.15. Phase 10 remains uncommitted for review.
+- Final UI refinement kept the same research decisions and replay APIs. Chromium verified the five-stage selector, fingerprint copy interface, dataset-switch guard, drag-and-drop validation, replay counters, sticky navigation and all three Slot C2 outcomes at the requested desktop, laptop and projector widths, plus 390 px mobile. Comparative dataset evaluation remains next.
+- The [pipeline diagnostic](research_docs/Pipeline_Diagnostic.md) verified distinct case bindings and actual dataset selections. It clarified E2 applicability when public wall-clock timestamps have no verified UTC offset and corrected binding of public-flow assessments into investigation reports. Final milestone validation passed 295 research tests and 165 isolated operational tests.
 
 ## Approved datasets and demonstration plan
 

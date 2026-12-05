@@ -4,23 +4,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mini Enterprise Defensive SOC · Cyber Defense Console</title>
+  <title>RESILIENT SOC | Operational SOC</title>
   <meta name="description" content="Mini Enterprise Defensive SOC - Real-time Threat Detection, Purple Team Validation, and Autonomous Containment Workbench">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-    rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard_component.css', v=cache_bust) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='resilient.css', v=cache_bust) }}">
 </head>
 
-<body class="soc-body">
+<body class="soc-body resilient operational-mode">
   <div class="soc-app-layout">
     
     <!-- ====================================================================
          Sidebar Navigation
          ==================================================================== -->
-    <aside class="soc-sidebar" aria-label="Main Navigation">
+    <aside id="operational-navigation" class="soc-sidebar" aria-label="Main Navigation">
       <div class="sidebar-brand">
         <div class="brand-logo-icon" aria-hidden="true">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -29,8 +25,8 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1 class="brand-title">DEFENSIVE SOC</h1>
-          <span class="brand-badge">THREAT OPS</span>
+          <h1 class="brand-title">RESILIENT SOC</h1>
+          <span class="brand-badge">Operational workspace</span>
         </div>
       </div>
 
@@ -111,7 +107,7 @@
       <!-- Top Navigation Bar -->
       <header class="soc-topbar">
         <div class="topbar-left">
-          <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Toggle navigation menu">
+          <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" aria-controls="operational-navigation" aria-expanded="true" aria-label="Toggle navigation menu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
           <nav class="breadcrumb-nav" aria-label="Breadcrumb">
@@ -130,7 +126,7 @@
           </div>
 
           <div class="topbar-actions">
-            <a class="btn btn-outline" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Research &amp; Simulation</a>
+            <div class="rs-mode-switch" role="group" aria-label="Dashboard mode"><span aria-current="page">Operational SOC</span><a href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Research</a></div>
             <!-- Analyst Token Quick Indicator Pill -->
             <button type="button" id="btn-quick-token" class="auth-pill-btn" title="Click to manage Analyst Session Token">
               <span id="auth-status-badge" class="auth-badge status-unauthenticated">● Token Not Set</span>
@@ -156,6 +152,7 @@
              VIEW 1: Dashboard Overview
              ============================================================== -->
         <section id="view-dashboard" class="soc-view active" aria-labelledby="dash-heading">
+          <div class="rs-overview-heading"><div><h2 id="dash-heading">Security overview</h2><p>Operational telemetry and incident activity</p></div></div>
           <!-- Unauthenticated Banner (Shown if token not set) -->
           <div id="unauth-banner" class="notice-banner banner-warning">
             <div class="banner-icon">🔒</div>
@@ -170,6 +167,7 @@
             <p id="operational-observations" role="status">Telemetry, counters and service state are unverified until an analyst connects.</p>
             <details>
               <summary>Configured topology and asset inventory</summary>
+              <svg class="rs-topology" viewBox="0 0 540 150" role="img" aria-label="Configured CN-Router links to the guest, employee and server networks; live traffic unmeasured"><path d="M270 53v25H88v23M270 78v23M270 78h182v23"/><rect x="201" y="9" width="138" height="43" rx="8"/><text x="270" y="35" text-anchor="middle">CN-Router</text><rect x="19" y="101" width="138" height="41" rx="8"/><text x="88" y="126" text-anchor="middle">Guest</text><rect x="201" y="101" width="138" height="41" rx="8"/><text x="270" y="126" text-anchor="middle">Employee</text><rect x="383" y="101" width="138" height="41" rx="8"/><text x="452" y="126" text-anchor="middle">Server</text></svg>
               <ul>
                 <li>Guest · 192.168.10.0/24 · gateway 192.168.10.1 · Kali 192.168.10.10</li>
                 <li>Employee · 192.168.20.0/24 · gateway 192.168.20.1 · reserved</li>
@@ -186,6 +184,7 @@
             </form>
             <div id="context-result" aria-live="polite"></div>
           </section>
+          <div class="rs-charts" id="operational-charts" aria-label="Operational alert charts"></div>
           <!-- Operational KPI Summary Cards -->
           <div class="kpi-summary-grid" aria-label="Security Metrics Summary">
             <div class="kpi-card" id="card-stat-resilience">
@@ -1029,6 +1028,7 @@
     </div>
   </div>
 
+  <script src="{{ url_for('static', filename='resilient.js', v=cache_bust) }}"></script>
   <script src="{{ url_for('static', filename='dashboard_component.js') }}?v={{ cache_bust }}"></script>
 </body>
 

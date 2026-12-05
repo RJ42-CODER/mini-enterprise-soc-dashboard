@@ -378,6 +378,23 @@
   const contextResult = document.getElementById('context-result');
   const contextForm = document.getElementById('context-form');
   let contextVersion = 0;
+  let operationalCounts = null;
+  let displayedAlertIds = new Set();
+
+  function renderOperationalCharts() {
+    const countBy = field => Object.fromEntries(Array.from(allAlerts.reduce((counts,row) => {
+      const label = row[field] || 'unknown';
+      counts.set(label,(counts.get(label) || 0)+1);
+      return counts;
+    }, new Map())).sort((a,b) => b[1]-a[1]));
+    const target = document.getElementById('operational-charts');
+    if (!target || !window.ResilientUI) return;
+    ResilientUI.charts(target, [
+      {title:'Alert activity by hour',source:'Alerts returned by Operational SOC API',values:ResilientUI.hourly(allAlerts,row => row.timestamp)},
+      {title:'Alert signatures',source:'Current Operational SOC alert list',values:countBy('signature')},
+      {title:'Alert severity',source:operationalCounts ? 'Operational datastore totals' : 'Current Operational SOC alert list',values:operationalCounts?.severity || countBy('severity')}
+    ]);
+  }
 
   async function refreshOperationalContext() {
     if (!operationalStatus) return;
@@ -385,6 +402,8 @@
     try {
       const data = await api('/api/soc/context', {cache:'no-store'});
       if (token !== window.SOC_ANALYST_TOKEN) return;
+      operationalCounts = data;
+      renderOperationalCharts();
       const open = Object.entries(data.incidents).reduce((n, [state, count]) => n + (state === 'CLOSED' ? 0 : count), 0);
       const closed = data.incidents.CLOSED || 0;
       const severity = Object.entries(data.severity).map(([label, count]) => `${label}: ${count}`).join(', ');
@@ -401,6 +420,7 @@
     const key = document.getElementById('context-key').value;
     const value = document.getElementById('context-query').value.trim();
     contextResult.textContent = 'Loading stored evidence…';
+    contextResult.classList.add('rs-skeleton');
     try {
       const data = await api(`/api/soc/context/investigation?${new URLSearchParams({[key]:value})}`, {cache:'no-store'});
       if (version !== contextVersion || token !== window.SOC_ANALYST_TOKEN) return;
@@ -426,6 +446,8 @@
       }
     } catch (_) {
       if (version === contextVersion) contextResult.textContent = 'Investigation unavailable. Check the lookup and analyst session.';
+    } finally {
+      if (version === contextVersion) contextResult.classList.remove('rs-skeleton');
     }
   });
 
@@ -680,6 +702,7 @@
     }
 
     renderAlertsGrid();
+    renderOperationalCharts();
     fetchTelemetryStatus();
   }
 
@@ -752,6 +775,7 @@
 
     for (const alert of filtered) {
       const card = node("article", `alert-item-card${focusMode ? " focus-compact" : ""}`);
+      if (alert.event_id && !displayedAlertIds.has(alert.event_id)) card.classList.add('rs-enter');
       card.setAttribute("data-event-id", alert.event_id || "");
 
       // Top Row: Severity, Classification, Detection Method, Scores, Relative Time
@@ -892,6 +916,7 @@
 
       alertsGrid.append(card);
     }
+    displayedAlertIds = new Set(filtered.map(alert => alert.event_id));
   }
 
   // =========================================================================
@@ -2025,9 +2050,9 @@
       const sub = cardResilience.querySelector(".kpi-subtext");
       if (sub) sub.textContent = cardSubtext;
     }
-    if (statDetected) statDetected.textContent = detCount;
-    if (statMitigated) statMitigated.textContent = mitCount;
-    if (statTotal) statTotal.textContent = matrix.length;
+    ResilientUI.count(statDetected,detCount);
+    ResilientUI.count(statMitigated,mitCount);
+    ResilientUI.count(statTotal,matrix.length);
   }
 
   // =========================================================================
@@ -2745,6 +2770,9 @@
     window.SOC_ANALYST_TOKEN = "";
     contextVersion++;
     if (contextResult) contextResult.replaceChildren();
+    if (contextResult) contextResult.classList.remove('rs-skeleton');
+    operationalCounts = null;
+    document.getElementById('operational-charts')?.replaceChildren();
     if (operationalStatus) operationalStatus.textContent = 'Operational observations unavailable · UNKNOWN';
     try {
       sessionStorage.removeItem("SOC_ANALYST_TOKEN");
@@ -2786,11 +2814,19 @@
       });
     });
 
-    // Mobile Sidebar Toggle
+    // Desktop collapse and mobile drawer share the same control.
     if (sidebarToggleBtn && sidebarEl) {
+      const compact = matchMedia('(max-width: 860px)');
+      const updateNavigation = () => {
+        sidebarToggleBtn.setAttribute('aria-expanded', String(compact.matches ? sidebarEl.classList.contains('open') : !document.body.classList.contains('sidebar-collapsed')));
+      };
       sidebarToggleBtn.addEventListener("click", () => {
-        sidebarEl.classList.toggle("open");
+        if (compact.matches) sidebarEl.classList.toggle('open');
+        else document.body.classList.toggle('sidebar-collapsed');
+        updateNavigation();
       });
+      compact.addEventListener('change',updateNavigation);
+      updateNavigation();
     }
 
     // Refresh Buttons with loading states and debounce/in-flight guards

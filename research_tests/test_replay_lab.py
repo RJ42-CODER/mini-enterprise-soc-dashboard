@@ -103,6 +103,28 @@ class ReplayTests(ReplayFixture):
 
 
 class DashboardHTTPTests(ReplayFixture):
+    def test_public_utc_context_is_explained_without_replacing_raw_finding(self):
+        _, opened = self.request('/api/sessions', method='POST', data=b'{"dataset":"public-0"}')
+        path = '/api/sessions/' + opened['session']
+        self.request(path + '/control', method='POST', data=b'{"action":"start"}')
+        self.now = 2
+        _, replay = self.request(path)
+        event = replay['events'][0]
+        status, detail = self.request(path + '/event/' + event['event_id'])
+        self.assertEqual(status, 200)
+        self.assertEqual(detail['assessment']['source_attribution']['reasons'], ['MALFORMED_INPUT'])
+        self.assertEqual(detail.get('assessment_applicability', {}).get('source_attribution', {}).get('code'),
+                         'OBSERVATION_UTC_UNAVAILABLE')
+
+    def test_public_report_is_bound_to_the_selected_evaluated_observation(self):
+        replay, _ = self.lab.lookup(self.lab.select('public-0'))
+        replay.command('start', 0)
+        event = replay.snapshot(2)['events'][0]
+        detail = replay.detail(event['event_id'], 2)
+        bound = detail['investigation']['I5_report']['research_assessment']
+        self.assertEqual(bound['status'], 'DERIVED_FINDING')
+        self.assertEqual(bound['value'], detail['assessment'])
+
     def test_research_case_is_unavailable_until_all_evidence_replays(self):
         _, result = self.request('/api/sessions', method='POST', data=b'{"dataset":"presentation"}')
         path = '/api/sessions/' + result['session']

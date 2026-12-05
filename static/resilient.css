@@ -1,0 +1,62 @@
+/* Shared presentation layer. Each mode continues to use its own origin. */
+:root {
+  color-scheme: dark;
+  --rs-canvas: #0b111a;
+  --rs-rail: #101924;
+  --rs-panel: #121e2c;
+  --rs-raised: #182638;
+  --rs-line: #2b3b4e;
+  --rs-text: #e9f0f7;
+  --rs-muted: #9cb0c3;
+  --rs-cyan: #56d5ed;
+  --rs-blue: #79aaff;
+  --rs-danger: #ff858e;
+  --rs-warn: #f1c873;
+  --rs-good: #65d4ad;
+  --rs-radius: .65rem;
+  --rs-font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.resilient { color: var(--rs-text); background: var(--rs-canvas); font-family: var(--rs-font); }
+.resilient :focus-visible { outline: 2px solid var(--rs-cyan); outline-offset: 3px; }
+.resilient [hidden] { display: none !important; }
+.resilient a { color: var(--rs-blue); }
+.resilient button, .resilient a, .resilient summary { transition: color .16s, background-color .16s, border-color .16s; }
+.rs-brand { display: inline-flex; align-items: center; gap: .75rem; letter-spacing: .075em; font-weight: 750; }
+.rs-brand-mark { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; border: 1px solid #2b6780; border-radius: .55rem; background: #10293b; color: var(--rs-cyan); }
+.rs-brand-mark svg { width: 1.25rem; height: 1.25rem; }
+.rs-icon { width:1.05rem; height:1.05rem; flex:none; }
+.rs-mode-switch { display:inline-flex; align-items:center; padding:.2rem; gap:.15rem; border:1px solid var(--rs-line); border-radius:.5rem; background:var(--rs-canvas); font-size:.78rem; line-height:1.25; white-space:nowrap; }
+.rs-mode-switch a,.rs-mode-switch span { padding:.4rem .58rem; border-radius:.3rem; text-decoration:none; color:var(--rs-muted); }
+.rs-mode-switch [aria-current] { color:var(--rs-cyan); background:var(--rs-raised); }
+.rs-mode-switch a:hover { background:var(--rs-raised); color:var(--rs-text); }
+.rs-source { display: block; color: var(--rs-muted); font-size: .75rem; margin-block: .35rem .8rem; }
+.rs-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+.rs-chart { min-width: 0; background: var(--rs-panel); border: 1px solid var(--rs-line); border-radius: var(--rs-radius); padding: .85rem 1rem; }
+.rs-chart h3 { font-size: .95rem; margin: 0; }
+.rs-bars { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+.rs-bars li { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(2.5rem, 1fr) auto; gap: .55rem; align-items: center; font-size: .78rem; }
+.rs-bars span { overflow-wrap: anywhere; }
+.rs-bars progress { width: 100%; height: .45rem; margin: 0; accent-color: var(--rs-cyan); }
+.rs-bars [data-tone="critical"] progress, .rs-bars [data-tone="high"] progress { accent-color: var(--rs-danger); }
+.rs-bars [data-tone="medium"] progress { accent-color: var(--rs-warn); }
+.rs-bars [data-tone="low"] progress { accent-color: var(--rs-blue); }
+.rs-empty { color: var(--rs-muted); font-size: .86rem; margin-block: .6rem 0; }
+.rs-stage { min-width: 0; padding: .9rem; border: 1px solid var(--rs-line); border-left: 3px solid var(--rs-blue); background: var(--rs-panel); border-radius: var(--rs-radius); }
+.rs-stage[data-tone="danger"] { border-left-color: var(--rs-danger); }
+.rs-stage[data-tone="good"] { border-left-color: var(--rs-good); }
+.rs-stage[data-tone="pending"] { border-left-color: var(--rs-warn); }
+.rs-stage summary { cursor: pointer; color: var(--rs-text); font-weight: 650; overflow-wrap: anywhere; }
+.rs-stage strong { display: block; margin: .4rem 0 .3rem; font-size: .86rem; }
+.rs-stage p { color: var(--rs-muted); }
+.rs-topology { width: 100%; max-height: 19rem; display: block; color: var(--rs-blue); }
+.rs-topology text { fill: var(--rs-text); font: 600 15px var(--rs-font); }
+.rs-topology path { fill: none; stroke: var(--rs-blue); stroke-width: 2; animation: rs-appear .5s both; }
+.rs-topology rect { fill: var(--rs-raised); stroke: var(--rs-line); }
+.rs-skeleton { border-radius: .35rem; min-height: 3.2rem; background: var(--rs-raised); animation: rs-loading 1.3s ease-in-out infinite alternate; }
+.rs-enter { animation: rs-appear .24s ease-out both; }
+@keyframes rs-loading { from { opacity: .45; } to { opacity: .95; } }
+@keyframes rs-appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .resilient *, .resilient *::before, .resilient *::after { animation-duration: .001s !important; transition-duration: .001s !important; scroll-behavior: auto !important; }
+}
