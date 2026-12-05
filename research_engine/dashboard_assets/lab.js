@@ -27,6 +27,7 @@ let token = '', session = '', selected = '', busy = false, view = 'overview';
 let navigationCollapsed = false, latestState = null;
 let selectedDataset = null, validatedDataset = null, pendingFile = null;
 let uploadSequence = 0, pollTask = null;
+let measuredResults = null;
 const presentationReports = new Map();
 
 function reasonSummary(reasons = []) {
@@ -77,6 +78,63 @@ function show(name) {
   byId('workspace').classList.toggle('presentation-active', name === 'presentation');
   byId('nav-toggle').setAttribute('aria-expanded', String(!navigationCollapsed));
   byId('mode-switch').hidden = name === 'presentation';
+  if (name === 'analytics' && token && !measuredResults) loadMeasuredResults();
+}
+
+function resultTable(headings, rows) {
+  const wrap = node('div',null,'table-wrap');
+  const table = node('table');
+  const head = table.createTHead().insertRow();
+  for (const title of headings) {
+    const cell = node('th',title);
+    cell.scope = 'col';
+    head.append(cell);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.append(node('td',value));
+  }
+  wrap.append(table);
+  return wrap;
+}
+
+async function loadMeasuredResults() {
+  const target = byId('measured-experiments');
+  const sessionToken = token;
+  try {
+    const result = await request('/api/experiment-results');
+    if (token !== sessionToken) return;
+    measuredResults = result;
+    const {ardb,cicids} = result;
+    const pct = value => value == null ? 'Undefined' : `${(100*value).toFixed(2)}%`;
+    const count = value => value.toLocaleString('en-US');
+    const decision = ardb.performance.pipeline_decision_per_group;
+    const detection = cicids.performance.heuristic_per_prediction;
+    target.replaceChildren(node('h3','CICIDS2017 · public flow detection'),
+      node('p',`${count(cicids.evaluated)} scored of ${count(cicids.sampled_records)} sampled · ${count(cicids.source_records)} source rows · ${count(cicids.sampled_records-cicids.evaluated)} exclusions`),
+      resultTable(['True positive','False positive','True negative','False negative'],[[cicids.confusion.TP,cicids.confusion.FP,cicids.confusion.TN,cicids.confusion.FN].map(count)]),
+      resultTable(['Precision','Recall','F1','Accuracy','False-positive rate','False-negative rate'],
+        [[cicids.metrics.precision,cicids.metrics.recall,cicids.metrics.f1,cicids.metrics.accuracy,
+          cicids.metrics.false_positive_rate,cicids.metrics.false_negative_rate].map(pct)]),
+      node('h3','ARDB-v1 · synthetic defensive decisions'),
+      node('p',`${count(ardb.event_records)} events in ${count(ardb.scenario_groups)} holdout cases`),
+      resultTable(['Policy','Rubric-unsafe positives','Appropriate positives','Correct decisions'],['A','B','C'].map(name => {
+        const policy = ardb.comparison[name];
+        return name === 'B' ? ['Operational SOC','Not evaluable','Not evaluable','Not evaluable'] :
+          [name === 'A' ? 'Illustrative alert-only' : 'E1–E5',`${policy.unsafe_positive}/${policy.unsafe_denominator} (${pct(policy.unsafe_rate)})`,
+           `${policy.appropriate_positive}/${policy.appropriate_denominator} (${pct(policy.appropriate_rate)})`,`${policy.correct_decisions}/${policy.evaluated}`];
+      })),
+      node('p',ardb.comparison.B.reason,'muted'),
+      node('p',`${ardb.scenario_families.duplicate.C_AUTHORIZE || 0} of ${ardb.comparison.C.unsafe_positive} rubric-unsafe E1–E5 positives occurred in the duplicate-evidence family. The frozen rubric requires deferral for that family.`,'muted'),
+      node('h3','Measured evaluation latency'),
+      resultTable(['Operation','Median','95th percentile'],[
+        ['E1–E5 decision per case',`${decision.median_ms.toFixed(3)} ms`,`${decision.p95_ms.toFixed(3)} ms`],
+        ['CICIDS heuristic per flow',`${detection.median_ms.toFixed(3)} ms`,`${detection.p95_ms.toFixed(3)} ms`]]),
+      node('p','CICIDS results use an equal-size systematic sample across eight captures. ARDB partitions share one synthetic generator. E5 outcomes are simulated and live availability was unmeasured.','muted'));
+  } catch (_) {
+    if (token === sessionToken) target.textContent = 'Measured experiment results are unavailable.';
+  }
 }
 
 function execute(callback) {
@@ -381,6 +439,8 @@ byId('disconnect').onclick = execute(async () => {
   try { if (session) await request(endpoint(),{method:'DELETE'}); }
   finally {
     session = ''; token = ''; clearDetail(); byId('demo-cases').replaceChildren(); byId('demo-progress').textContent = '';
+    measuredResults = null;
+    byId('measured-experiments').textContent = 'Loading measured results…';
     latestState = null; selectedDataset = null; validatedDataset = null; presentationReports.clear();
     clearUpload();
     for (const id of ['overview-charts','analytics-charts','labels']) byId(id).replaceChildren();

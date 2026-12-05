@@ -88,6 +88,18 @@ def create_server(lab, *, port=8765, token=None):
         def api(self, path):
             if path == '/api/datasets' and self.command == 'GET':
                 return 200, lab.datasets()
+            if path == '/api/experiment-results' and self.command == 'GET':
+                summary = ASSETS.parents[1] / 'research_experiments' / 'results' / 'evaluation.json'
+                if not summary.is_file():
+                    raise KeyError(path)
+                with summary.open('rb') as stream:
+                    raw = stream.read(1_048_577)
+                if len(raw) > 1_048_576:
+                    raise ValueError('Experiment summary is oversized')
+                results = json.loads(raw)
+                if results.get('schema_version') != 1:
+                    raise ValueError('Unsupported experiment summary version')
+                return 200, results
             if path == '/api/evaluation-labels' and self.command == 'GET':
                 audit = ASSETS.parents[1] / 'research_docs' / 'CICIDS2017_Local_Audit.json'
                 labels = Counter()

@@ -118,9 +118,16 @@ The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression fai
 ## Phase 10 RESILIENT SOC
 
 - Both modes use the shared offline design while retaining separate origins, credentials and stores. The [Phase 10 guide](research_docs/Phase_10_Resilient_SOC.md) records controls, chart sources, the Slot C2 workflow and anonymized screenshots.
-- The isolated Phase 10 test suites passed 293 research tests and 165 operational tests on Windows with Python 3.13.15. Phase 10 remains uncommitted for review.
+- The isolated Phase 10 test suites passed 293 research tests and 165 operational tests on Windows with Python 3.13.15. The completed UI and pipeline diagnostic are recorded in local commit `345852f7a1617f3920f05d989a2a0e4d769039fc`.
 - Final UI refinement kept the same research decisions and replay APIs. Chromium verified the five-stage selector, fingerprint copy interface, dataset-switch guard, drag-and-drop validation, replay counters, sticky navigation and all three Slot C2 outcomes at the requested desktop, laptop and projector widths, plus 390 px mobile. Comparative dataset evaluation remains next.
 - The [pipeline diagnostic](research_docs/Pipeline_Diagnostic.md) verified distinct case bindings and actual dataset selections. It clarified E2 applicability when public wall-clock timestamps have no verified UTC offset and corrected binding of public-flow assessments into investigation reports. Final milestone validation passed 295 research tests and 165 isolated operational tests.
+
+## Phase 11 scientific evaluation
+
+- The [Slot C2 scientific summary](research_docs/Phase_11_Slot_C2_Scientific_Summary.md) records the final review of the frozen protocol, metric denominators, detection and decision matrices, and the 14 duplicate-evidence disagreements.
+- The frozen [protocol](research_docs/Phase_11_Evaluation_Protocol.md) and [measured results](research_docs/Phase_11_Scientific_Results.md) record 3,000 ARDB records across 300 scenarios and 184,264 CICIDS scores from 200,000 sampled records. ARDB rubric-unsafe positives were 170/214 for the illustrative policy and 14/214 for E1–E5. The existing operational policy was not comparable on these fixtures. CICIDS volume recall was 2.70% and F1 was 4.96%.
+- Research Analytics serves the measured aggregate results separately from unit tests and replay counters. Synthetic verification does not measure live service availability.
+- Final automated validation passed 295 research and 165 isolated operational tests. In the duplicate controls, keeping both independent observations preserved HIGH reliability. Keeping only the repeated observation yielded MODERATE reliability in all 14 cases. The original rubric and published counts were preserved.
 
 ## Approved datasets and demonstration plan
 

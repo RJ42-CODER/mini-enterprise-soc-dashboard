@@ -23,6 +23,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--chrome', default=r'C:\Program Files\Google\Chrome\Application\chrome.exe')
     parser.add_argument('--cicids-root', type=Path)
+    parser.add_argument('--screenshots', type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory(prefix='resilient-ui-') as temp, ExitStack() as stack:
@@ -55,11 +56,12 @@ def main():
             stack.callback(thread.join)
             stack.callback(server.server_close)
             stack.callback(server.shutdown)
-        out = root / 'research_docs' / 'screenshots'
-        out.mkdir(exist_ok=True)
+        out = (args.screenshots or root / 'research_docs' / 'screenshots').resolve()
+        out.mkdir(parents=True, exist_ok=True)
         options = os.environ | {'RS_BROWSER': args.chrome, 'RS_PROFILE': str(area / 'chrome'),
             'RS_OUTPUT': str(out), 'RS_OP_PORT': str(operational.server_port), 'RS_LAB_PORT': str(research.server_port),
-            'RS_OP_TOKEN': analyst, 'RS_LAB_TOKEN': token, 'RS_CHECK_PUBLIC': '1' if args.cicids_root else '0'}
+            'RS_OP_TOKEN': analyst, 'RS_LAB_TOKEN': token, 'RS_CHECK_PUBLIC': '1' if args.cicids_root else '0',
+            'RS_CHECK_EXPERIMENT': '1' if (root / 'research_experiments/results/evaluation.json').is_file() else '0'}
         subprocess.run(['node', str(root / 'research_tests' / 'phase10_browser.cjs')], env=options, check=True, timeout=90)
 
 

@@ -181,6 +181,13 @@ async function main() {
     }
     await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     assert(await run("matchMedia('(prefers-reduced-motion: reduce)').matches && parseFloat(getComputedStyle(document.querySelector('#replay')).animationDuration) <= .001"));
+    if (env.RS_CHECK_EXPERIMENT === '1') {
+      await click('[data-view=analytics]');
+      await waitFor('Measured experiment results rendered',()=>run("document.querySelector('#measured-experiments').querySelectorAll('table').length===4"));
+      assert(await run("document.querySelector('#measured-experiments').innerText.includes('Not evaluable') && document.querySelector('#measured-experiments').innerText.includes('3,000 events in 300 holdout cases')"));
+      assert(await run("['14/214 (6.54%)','170/214 (79.44%)','184,264','2.70%','4.96%','duplicate-evidence family'].every(value=>document.querySelector('#measured-experiments').innerText.includes(value))"));
+      console.log('Verified Phase 11 measured analytics and its unavailable baseline indicator.');
+    }
     assert.deepEqual(errors,[]);
     console.log('Verified empty states, sticky navigation, all three cases, five pipeline panels, clipboard, dataset validation guard, upload replay and reduced motion.');
   } finally {

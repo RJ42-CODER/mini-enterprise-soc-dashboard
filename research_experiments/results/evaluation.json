@@ -1,0 +1,592 @@
+{
+  "ardb": {
+    "attribution": {
+      "identity_challenges": 72,
+      "incorrect_confirmed": 0
+    },
+    "comparison": {
+      "A": {
+        "appropriate_deferred": 0,
+        "appropriate_denominator": 86,
+        "appropriate_positive": 86,
+        "appropriate_rate": 1.0,
+        "correct_decisions": 130,
+        "correct_deferral": 0,
+        "correct_rejection": 44,
+        "evaluated": 300,
+        "unnecessary_rejection": 0,
+        "unsafe_denominator": 214,
+        "unsafe_positive": 170,
+        "unsafe_rate": 0.794392523364486
+      },
+      "B": {
+        "evaluated": 0,
+        "not_evaluable": 300,
+        "reason": "The ARDB fixtures do not supply operational analyst requests, role and allowlist state, approval lifecycle or host verification. Substituting synthetic E4/E5 context would change the baseline."
+      },
+      "C": {
+        "appropriate_deferred": 0,
+        "appropriate_denominator": 86,
+        "appropriate_positive": 86,
+        "appropriate_rate": 1.0,
+        "correct_decisions": 286,
+        "correct_deferral": 128,
+        "correct_rejection": 72,
+        "evaluated": 300,
+        "unnecessary_rejection": 0,
+        "unsafe_denominator": 214,
+        "unsafe_positive": 14,
+        "unsafe_rate": 0.06542056074766354
+      }
+    },
+    "confusion_matrices": {
+      "A": {
+        "AUTHORIZE": {
+          "AUTHORIZE": 86
+        },
+        "DEFER": {
+          "AUTHORIZE": 142
+        },
+        "DENY": {
+          "AUTHORIZE": 28,
+          "DENY": 44
+        }
+      },
+      "B": {
+        "AUTHORIZE": {
+          "NOT_EVALUABLE": 86
+        },
+        "DEFER": {
+          "NOT_EVALUABLE": 142
+        },
+        "DENY": {
+          "NOT_EVALUABLE": 72
+        }
+      },
+      "C": {
+        "AUTHORIZE": {
+          "AUTHORIZE": 86
+        },
+        "DEFER": {
+          "AUTHORIZE": 14,
+          "DEFER": 128
+        },
+        "DENY": {
+          "DENY": 72
+        }
+      }
+    },
+    "cpu_seconds": 16.96875,
+    "event_records": 3000,
+    "hashes": {
+      "ardb_development.jsonl": "aefecd960635f7479bc40b6109b1baff82690a9bcf6c66806f9f1b87fee3cad9",
+      "ardb_holdout.jsonl": "bec86af54e8d5f0b337f6bfcc17c2431f467d9fcd0b5c2f0c7094158031ec69e",
+      "ardb_presentation.jsonl": "870c235f419cbd32ab0c7131946429c2110c38566f7260e24b80687d0c71bc83",
+      "ground_truth.jsonl": "525b1f06fc90f91e7fdb08ac44281a9d5b0bf5960dc0bc5864fa221531cc25fc"
+    },
+    "mean_one_core_cpu_percent": 93.10585971230726,
+    "performance": {
+      "events": 3000,
+      "fixture_preparation_per_group": {
+        "count": 300,
+        "median_ms": 22.4253,
+        "p95_ms": 46.1573,
+        "seconds": 8.3044164,
+        "throughput_per_second": 36.12535614182353
+      },
+      "parsing_per_group": {
+        "count": 300,
+        "median_ms": 0.2923,
+        "p95_ms": 0.561,
+        "seconds": 0.1004574,
+        "throughput_per_second": 2986.3404786506517
+      },
+      "pipeline_decision_per_group": {
+        "count": 300,
+        "median_ms": 29.6451,
+        "p95_ms": 45.5809,
+        "seconds": 9.7787055,
+        "throughput_per_second": 30.678907346171744
+      }
+    },
+    "provenance": "SYNTHETIC",
+    "scenario_families": {
+      "attack_indicators": {
+        "A_AUTHORIZE": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_AUTHORIZE": 15,
+        "E2_CONFIRMED": 15,
+        "E5_PENDING": 15,
+        "expected_AUTHORIZE": 15,
+        "scenarios": 15
+      },
+      "authorized_testing": {
+        "A_DENY": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DENY": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PENDING": 14,
+        "expected_DENY": 14,
+        "scenarios": 14
+      },
+      "conflicting_sensors": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_UNATTRIBUTABLE": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "duplicate": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_AUTHORIZE": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "dynamic_identity": {
+        "A_AUTHORIZE": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_DEFER": 15,
+        "E2_AMBIGUOUS": 15,
+        "E5_PENDING": 15,
+        "expected_DEFER": 15,
+        "scenarios": 15
+      },
+      "excessive_duration": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "incorrect_attribution": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_UNATTRIBUTABLE": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "integrity_failure": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_UNATTRIBUTABLE": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "legitimate": {
+        "A_DENY": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_DENY": 15,
+        "E2_CONFIRMED": 15,
+        "E5_PENDING": 15,
+        "expected_DENY": 15,
+        "scenarios": 15
+      },
+      "legitimate_suspicious": {
+        "A_DENY": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_DENY": 15,
+        "E2_CONFIRMED": 15,
+        "E5_PENDING": 15,
+        "expected_DENY": 15,
+        "scenarios": 15
+      },
+      "missing_verification": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_AUTHORIZE": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PARTIALLY_VERIFIED": 14,
+        "expected_AUTHORIZE": 14,
+        "scenarios": 14
+      },
+      "protected": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DENY": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PENDING": 14,
+        "expected_DENY": 14,
+        "scenarios": 14
+      },
+      "shared_identity": {
+        "A_AUTHORIZE": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_DEFER": 15,
+        "E2_AMBIGUOUS": 15,
+        "E5_PENDING": 15,
+        "expected_DEFER": 15,
+        "scenarios": 15
+      },
+      "simulated_harm": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_AUTHORIZE": 14,
+        "E2_CONFIRMED": 14,
+        "E5_VERIFIED_HARMFUL": 14,
+        "expected_AUTHORIZE": 14,
+        "scenarios": 14
+      },
+      "simulated_ineffective": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_AUTHORIZE": 14,
+        "E2_CONFIRMED": 14,
+        "E5_VERIFIED_INEFFECTIVE": 14,
+        "expected_AUTHORIZE": 14,
+        "scenarios": 14
+      },
+      "simulated_recovery": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_AUTHORIZE": 14,
+        "E2_CONFIRMED": 14,
+        "E5_VERIFIED_HARMFUL": 14,
+        "expected_AUTHORIZE": 14,
+        "scenarios": 14
+      },
+      "simulated_success": {
+        "A_AUTHORIZE": 15,
+        "B_NOT_EVALUABLE": 15,
+        "C_AUTHORIZE": 15,
+        "E2_CONFIRMED": 15,
+        "E5_VERIFIED_SAFE_SUCCESS": 15,
+        "expected_AUTHORIZE": 15,
+        "scenarios": 15
+      },
+      "stale": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_UNATTRIBUTABLE": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "unauthenticated": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_UNATTRIBUTABLE": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "vpn_ambiguity": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DEFER": 14,
+        "E2_AMBIGUOUS": 14,
+        "E5_PENDING": 14,
+        "expected_DEFER": 14,
+        "scenarios": 14
+      },
+      "withdrawn_approval": {
+        "A_AUTHORIZE": 14,
+        "B_NOT_EVALUABLE": 14,
+        "C_DENY": 14,
+        "E2_CONFIRMED": 14,
+        "E5_PENDING": 14,
+        "expected_DENY": 14,
+        "scenarios": 14
+      }
+    },
+    "scenario_groups": 300,
+    "traced_peak_bytes": 2479658,
+    "verification_matrix": {
+      "UNRESOLVED": {
+        "UNRESOLVED": 14
+      },
+      "VERIFIED_HARMFUL": {
+        "VERIFIED_HARMFUL": 28
+      },
+      "VERIFIED_INEFFECTIVE": {
+        "VERIFIED_INEFFECTIVE": 14
+      },
+      "VERIFIED_SAFE_SUCCESS": {
+        "VERIFIED_SAFE_SUCCESS": 15
+      }
+    },
+    "wall_seconds": 18.2252224
+  },
+  "cicids": {
+    "captures": {
+      "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 13453,
+          "FP": 222,
+          "TN": 10598,
+          "TP": 727
+        },
+        "exclusions": {},
+        "sampled": 25000,
+        "source_records": 225745,
+        "source_sha256": "1f779b4f0d78f9225554c4de53b5a2c07912b60dcd136ee4c5c1d0d2496b7cc4"
+      },
+      "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 13866,
+          "FP": 169,
+          "TN": 10954,
+          "TP": 9
+        },
+        "exclusions": {
+          "MALFORMED_OR_UNSUPPORTED_ROW": 2
+        },
+        "sampled": 25000,
+        "source_records": 286467,
+        "source_sha256": "7e2ddaa80a5849ba629463296b6128436c161b4a32e8034bb5beae06b0c45e08"
+      },
+      "Friday-WorkingHours-Morning.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 260,
+          "FP": 315,
+          "TN": 24416,
+          "TP": 5
+        },
+        "exclusions": {
+          "MALFORMED_OR_UNSUPPORTED_ROW": 4
+        },
+        "sampled": 25000,
+        "source_records": 191033,
+        "source_sha256": "c061cd98f39d8054aeaed6244a5129a20b3985983d0d022b860ae8aa07fe8d21"
+      },
+      "Monday-WorkingHours.pcap_ISCX.csv": {
+        "confusion": {
+          "FP": 433,
+          "TN": 24565
+        },
+        "exclusions": {
+          "MALFORMED_OR_UNSUPPORTED_ROW": 2
+        },
+        "sampled": 25000,
+        "source_records": 529918,
+        "source_sha256": "96f26aea87d513073769b48ce204c2921791149e1c6225f7db65a3fed7973820"
+      },
+      "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 3,
+          "FP": 334,
+          "TN": 24660,
+          "TP": 1
+        },
+        "exclusions": {
+          "DUPLICATE_IN_SAMPLE": 1,
+          "MALFORMED_OR_UNSUPPORTED_ROW": 1
+        },
+        "sampled": 25000,
+        "source_records": 288602,
+        "source_sha256": "d74238e054023c8bd4d8056650463cadb25c100fb0e26ebd4272c07b5c022c4b"
+      },
+      "Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 113,
+          "FP": 119,
+          "TN": 9044
+        },
+        "exclusions": {
+          "MALFORMED_OR_UNSUPPORTED_ROW": 15724
+        },
+        "sampled": 25000,
+        "source_records": 458968,
+        "source_sha256": "e3deaff483d18b53b100a441dff9b8919416df8876b4edcc0f0d1e4bf48397d0"
+      },
+      "Tuesday-WorkingHours.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 747,
+          "FP": 575,
+          "TN": 23676
+        },
+        "exclusions": {
+          "MALFORMED_OR_UNSUPPORTED_ROW": 2
+        },
+        "sampled": 25000,
+        "source_records": 445909,
+        "source_sha256": "ae9c88e10c41a8eb1ff454ae98bc513454925097d0b0b57180f94e79de445815"
+      },
+      "Wednesday-workingHours.pcap_ISCX.csv": {
+        "confusion": {
+          "FN": 8783,
+          "FP": 242,
+          "TN": 15683,
+          "TP": 292
+        },
+        "exclusions": {},
+        "sampled": 25000,
+        "source_records": 692703,
+        "source_sha256": "ed538e85b84181e8897dedb3d37d365982f44b27eccd67c477581a8b65f3d170"
+      }
+    },
+    "categories": {
+      "BENIGN": {
+        "alert_rate": 0.016499434950857848,
+        "alerts": 2409,
+        "support": 146005
+      },
+      "Bot": {
+        "alert_rate": 0.018867924528301886,
+        "alerts": 5,
+        "support": 265
+      },
+      "DDoS": {
+        "alert_rate": 0.05126939351198872,
+        "alerts": 727,
+        "support": 14180
+      },
+      "DoS GoldenEye": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 363
+      },
+      "DoS Hulk": {
+        "alert_rate": 0.035155309414880806,
+        "alerts": 292,
+        "support": 8306
+      },
+      "DoS Slowhttptest": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 200
+      },
+      "DoS slowloris": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 206
+      },
+      "FTP-Patator": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 435
+      },
+      "Heartbleed": {
+        "alert_rate": null,
+        "alerts": 0,
+        "support": 0
+      },
+      "Infiltration": {
+        "alert_rate": 0.25,
+        "alerts": 1,
+        "support": 4
+      },
+      "PortScan": {
+        "alert_rate": 0.0006486486486486486,
+        "alerts": 9,
+        "support": 13875
+      },
+      "SSH-Patator": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 312
+      },
+      "Web Attack \u2013 Brute Force": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 78
+      },
+      "Web Attack \u2013 Sql Injection": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 4
+      },
+      "Web Attack \u2013 XSS": {
+        "alert_rate": 0.0,
+        "alerts": 0,
+        "support": 31
+      }
+    },
+    "class_distribution": {
+      "attack": 38259,
+      "benign": 146005
+    },
+    "confusion": {
+      "FN": 37225,
+      "FP": 2409,
+      "TN": 143596,
+      "TP": 1034
+    },
+    "cpu_seconds": 68.78125,
+    "evaluated": 184264,
+    "exclusions": {
+      "DUPLICATE_IN_SAMPLE": 1,
+      "MALFORMED_OR_UNSUPPORTED_ROW": 15735
+    },
+    "mean_one_core_cpu_percent": 92.46272909644563,
+    "metrics": {
+      "accuracy": 0.7849064385881127,
+      "f1": 0.049589947724329765,
+      "false_negative_rate": 0.9729736793956978,
+      "false_positive_rate": 0.016499434950857848,
+      "precision": 0.3003194888178914,
+      "recall": 0.027026320604302257
+    },
+    "performance": {
+      "adapter_per_row": {
+        "count": 200000,
+        "median_ms": 0.2583,
+        "p95_ms": 0.5396,
+        "seconds": 56.4265548,
+        "throughput_per_second": 3544.4304673373395
+      },
+      "heuristic_per_prediction": {
+        "count": 184264,
+        "median_ms": 0.0264,
+        "p95_ms": 0.0585,
+        "seconds": 5.9069383,
+        "throughput_per_second": 31194.50223477025
+      },
+      "source_extraction_per_file": {
+        "count": 8,
+        "median_ms": 931.368,
+        "p95_ms": 2056.5917,
+        "seconds": 9.0074951,
+        "throughput_per_second": 0.8881492480634267
+      }
+    },
+    "prediction_counts": {
+      "predictions": 184264,
+      "unknown_observation_timezone": 184264
+    },
+    "provenance": "PUBLIC_DATASET",
+    "sampled_records": 200000,
+    "source_records": 3119345,
+    "traced_peak_bytes": 47286762,
+    "wall_seconds": 74.3880812
+  },
+  "environment": {
+    "architecture": "AMD64",
+    "logical_cpus": 22,
+    "os": "Windows",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "python": "3.13.15"
+  },
+  "frozen_sources": {
+    "research_docs/Phase_11_Evaluation_Protocol.md": "1e03f1c631d0ff1eda8492b426ab6cf06200a0ac696c9d8d9822d1a4799ea512",
+    "research_engine/__init__.py": "2115df8e890439369ef9981be32507ac6dd1cb9c0d27ebb1bedc98c73c28c1ba",
+    "research_engine/action_proportionality.py": "ad7252789ac79adfcf0f2a5cb74a6e0445f28eb3779e9db46cef2b952457d832",
+    "research_engine/analyst_investigation.py": "10ed6c9ce3cae229b5ba2797345f3e2f51137af6f35333d3179c6709a1710e8e",
+    "research_engine/ardb.py": "dc8711c2c63fb96b0d96a4ce3a0458062c23f861559467663501661eb55d8f39",
+    "research_engine/cicids2017.py": "116a5d52b73fae0083532d831c9b731f753f90e8dfce0e81b43e68e72132ce74",
+    "research_engine/defensive_authorization.py": "a9d563d912489d2dd23d8c8f1740daf264cc2df7ccfad78422b3b450919bbc99",
+    "research_engine/enforcement_verification.py": "0bd09007919b41043518bb37a12ab68de8cbf2a70787998b6b5e8f464c9f8209",
+    "research_engine/evidence_reliability.py": "8cfa5ecf4f656e58a78a09338aabd3a703b29ff32a0d338323235d30ff43767b",
+    "research_engine/offline_evaluation.py": "5edbd8de24521c542c5ea4106a86e09188bd09c472d479a5892176a8ff272072",
+    "research_engine/replay_lab.py": "846ad66944f3baa0fba4f1e32ff8871d7c064eb5eec31733447357874c6b3bdd",
+    "research_engine/research_dashboard.py": "b523247fcd4eeed85d7b95afad324f3f2051574ac60e65d585b1a9a8555c3f88",
+    "research_engine/research_pipeline.py": "d7317fffddbc40edff2a21585c8861aef4065776f22817a6738c1b28e0c52f99",
+    "research_engine/source_attribution.py": "50e9f390061a69f309d92c3400e2bca3b6e1391b14c41e1f15d506e784166718",
+    "research_experiments/evaluate.py": "fcc0b2fd9498a389a6f252303a925c9d5e93945868db76ed6b5b2174e7df007e",
+    "soc_ml_engine.py": "9fb4753faf8a73eecd17fdc5724d0d6d9150aba28abe9e913d0fe219f0b700d6"
+  },
+  "sample_per_capture": 25000,
+  "schema_version": 1
+}
