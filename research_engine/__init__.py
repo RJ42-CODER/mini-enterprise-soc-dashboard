@@ -2,7 +2,7 @@
 Research Engine package for the AAVISHKAR project:
 "Attack-Resilient Automated Defence: Preventing Unintended Network Disruption in Enterprise Security Systems".
 
-Contains the E1–E4 offline evidence, attribution, proportionality, and authorization engines.
+Contains the E1–E5 offline defensive assessment and verification engines.
 """
 
 from .evidence_reliability import (
@@ -67,6 +67,26 @@ from .defensive_authorization import (
     evaluate_defensive_authorization,
 )
 
+from .enforcement_verification import (
+    AvailabilityCheck,
+    Measurement,
+    ObservationMode,
+    ObservationPhase,
+    ObserverRole,
+    Provenance,
+    VerificationContext,
+    VerificationDecision,
+    VerificationObservation,
+    VerificationObserver,
+    VerificationPlan,
+    VerificationReason,
+    VerificationRecord,
+    VerificationStatus,
+    evaluate_enforcement_verification,
+    sign_verification_observation,
+    verification_binding_digest,
+)
+
 __all__ = [
     "CheckStatus",
     "ContradictionFinding",
@@ -118,4 +138,21 @@ __all__ = [
     "EvaluationMode",
     "authorization_binding_digest",
     "evaluate_defensive_authorization",
+    "AvailabilityCheck",
+    "Measurement",
+    "ObservationMode",
+    "ObservationPhase",
+    "ObserverRole",
+    "Provenance",
+    "VerificationContext",
+    "VerificationDecision",
+    "VerificationObservation",
+    "VerificationObserver",
+    "VerificationPlan",
+    "VerificationReason",
+    "VerificationRecord",
+    "VerificationStatus",
+    "evaluate_enforcement_verification",
+    "sign_verification_observation",
+    "verification_binding_digest",
 ]

@@ -56,7 +56,15 @@ Initial validation with `python -m unittest discover -s research_tests -v` passe
 
 **E4 adversarial review complete.** The baseline rerun passed all 195 tests in 0.417 seconds. Six failing synthetic tests reproduced five issues involving upstream support expiry, explicit denial precedence, scheduled veto authority, custom object callbacks, and delegated throttle rates. E4 now caps decision expiry at known support boundaries, validates scheduled veto authority even when another gate defers, guards the upstream input boundary, and requires explicit rate limits for throttle grants.
 
-**E4 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 204 tests in 0.523 seconds on Windows with Python 3.13.15. This includes 29 E1, 49 E2, 69 E3, and 57 E4 tests. Python 3.12 was outside this run. E4 remains dry-run only and relies on current authorization snapshots. Its replay identifier does not enforce uniqueness across requests.
+**E4 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 204 tests in 0.523 seconds on Windows with Python 3.13.15. This includes 29 E1, 49 E2, 69 E3, and 57 E4 tests. Python 3.12 was outside this run. E4 was committed locally as `406942e90a195637ec845bd488a9fdc4711dc705` above E3 commit `1224146d8bb90e2e9c967e1185976e56b785bd13`. E4 remains dry-run only and relies on current authorization snapshots. Its replay identifier does not enforce uniqueness across requests.
+
+## E5 implementation and verified test result
+
+**E5 is implemented and tested offline.** E5 binds independent synthetic measurements to a trusted simulation plan and the matching E4 dry-run record. It evaluates mitigation, service availability, scope, expiry, rollback and recovery separately. Harm takes precedence over mitigation success. Explicit live mode returns `UNVERIFIED`; E5 does not execute or roll back actions. See [the E5 design](research_docs/E5_Enforcement_Verification_Design.md).
+
+The E5 review baseline passed all 242 tests in 0.926 seconds. Six deterministic regressions reproduced gaps in required service inventory, shared collector grouping, retention of earlier corroborated harm, observer-local ID handling, duplicate/conflict ordering, and decision fingerprints for discarded reports. Hardening added an independent inventory gate, collector lineage checks, time-local adverse quorum, observer-local IDs, deterministic deduplication, and a submitted-report fingerprint.
+
+**E5 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 250 tests in 0.768 seconds on Windows with Python 3.13.15, including 29 E1, 49 E2, 69 E3, 57 E4, and 46 E5 tests. The local Python launcher listed only 3.13. Synthetic unit results do not establish live mitigation, availability, or recovery outcomes. The five-file milestone builds on E4 commit `406942e90a195637ec845bd488a9fdc4711dc705`.
 
 ## Known limitations
 
@@ -66,22 +74,36 @@ Initial validation with `python -m unittest discover -s research_tests -v` passe
 - E2 assumes accurate independently provisioned asset mappings, proxy correlations, sensor source semantics, and synchronized clocks. It does not ingest live inventory, resolve per-flow NAT or proxy chains, or establish malicious intent or containment suitability.
 - E3 assumes independently provisioned reviews and exact capability attestations, reliable clocks, and complete current inventory, dependency, and withdrawal records. An offline evaluation cannot discover an omitted revocation. E3 supports single-IP proposals, refuses known collateral impact, and does not verify live expiry, recovery, or rollback outcomes. The E1 address-normalization limitation is preserved and covered by an E3 regression test.
 - E4 assumes authenticated independent producers and complete current authorization snapshots. Public decision and replay fingerprints are descriptive and do not prove identity or consumption. Cross-request replay prevention and live authorization are outside E4. The E1 mixed IPv4 and IPv4-mapped IPv6 rejection remains unchanged and is covered by an E4 regression.
+- E5 assumes independently provisioned observer keys and lineage, current snapshots, a complete service inventory, synchronized clocks and honest measurements. Shared or compromised observers can affect outcomes. Deduplication is local to one verification run and does not prevent cross-request replay. E5 does not verify actual enforcement or recovery.
 - The E4 review reproduced a direct E3 boundary limitation where an arbitrary root object's `__class__` callback could run before evidence validation. E4 rejects unsupported root input types before invoking E3. E3 remains unchanged, and untrusted objects must cross the application boundary as plain data.
 - Synthetic unit tests verify the covered rules. Comparative operational effectiveness, disruption rates, and scientific novelty have not been established.
 
 ## Pending roadmap
 
-1. E5 Independent Enforcement Verification.
-3. Cross-engine security and compatibility review.
-4. AICI capability audit and I1–I6 implementation.
-5. CICIDS2017 and UNSW-NB15 dataset evaluation.
-6. Controlled attack-resilient defence benchmark.
-7. Baseline versus proposed framework comparative experiments.
-8. Professional dashboard redesign and research visualization.
-9. Offline anonymous presentation mode.
-10. Final presentation evidence and research documentation.
+1. Cross-engine integration and security compatibility review.
+2. AICI capability audit and analyst investigation functionality.
+3. ARDB-v1 synthetic benchmark generation.
+4. CICIDS2017 public dataset evaluation.
+5. Dataset Replay Lab.
+6. Professional SOC dashboard redesign.
+7. Comparative experimental results against the existing baseline.
+8. Controlled Kali laboratory demonstration.
+9. Anonymous presentation mode and final evidence for 8 December 2026, slot C2.
 
-Dataset evaluation must report detection performance separately from defensive decision correctness. Traffic labels do not provide ground truth for authenticity, attribution, authorization, or availability.
+## Approved datasets and demonstration plan — pending
+
+The immediate competition scope contains exactly two datasets. UNSW-NB15 and ToN_IoT are outside this scope. No dataset files have been downloaded or generated for E5.
+
+| Dataset | Planned evaluation |
+| --- | --- |
+| ARDB-v1 — Attack-Resilient Defence Benchmark | Target 10,000 synthetic records, with separate development scenarios, independently designed holdout scenarios and a 30-record presentation subset. Include normal activity, attack indicators, legitimate VPN activity, authorized testing, misleading telemetry, uncertain attribution, protected infrastructure, unsafe proposals, and simulated outcomes. Label synthetic provenance and keep ground truth separate from decision inputs. Draw holdout scenarios from an independent design as well as regression fixtures. |
+| [CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) | Use actual public files for external traffic evaluation. Inspect the schema before writing adapters, prevent label leakage, and keep duplicate records out of different partitions. If detection uses heuristics, evaluate frozen rules on compatible unseen records and describe the method accordingly. |
+
+Report detection performance separately from defensive decision correctness. Public traffic labels cannot establish authenticity, asset identity, authorization, enforcement or service availability. Avoid claiming ground truth for those properties from CICIDS2017 labels.
+
+- **Dataset Replay Lab** — Plan CSV, JSON and JSONL uploads, schema and file-size validation, adjustable replay speed, start, pause, resume and stop controls, a live alert feed, progress and reset, and isolated research storage. Label records `SYNTHETIC`, `PUBLIC_DATASET`, or `LIVE_LAB`. Replay must have no live automated enforcement.
+- **Controlled lab demonstration** — Plan security-testing observations and dashboard alert visualization using the isolated Kali, CN-Router, CN-Server and Secure-Dashboard VMs. Preserve default-deny forwarding. No demonstration was executed during E5 implementation.
+- **Dashboard and presentation** — Plan a professional SOC overview, live and replayed alert streams, incident investigation, IP history and reputation, E1–E5 decision visualization, evidence provenance and reason codes, network topology, research metrics, and an offline anonymized presentation mode. These remain design work.
 
 ## Approved supporting workstream — AICI (pending)
 
