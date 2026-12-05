@@ -46,7 +46,17 @@ The initial E2 run on 5 December 2026 passed 69 tests on Windows with Python 3.1
 
 The initial `python -m unittest discover -s research_tests -v` run on Windows with Python 3.13.15 passed 136 tests, including 58 E3 tests. The independent review then reproduced six gaps involving review reuse across durations, generic capability flags, missing upstream context binding, custom timezone callbacks, missing reassessment metadata, and signed authorized-testing evidence. E3 now requires exact proposal and enforcement capability records, treats applicable withdrawal as a veto, and fingerprints normalized upstream context fields while excluding credentials.
 
-**E3 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 147 tests in 0.293 seconds on Windows with Python 3.13.15. This includes 29 unchanged E1 tests, 49 unchanged E2 tests, and 69 E3 tests. Python 3.12 was outside this run. The five-file milestone builds on E2 commit `8c72c9d81d850741639cce83e93a29b4ea596ab2`. Tests used synthetic data and did not measure live enforcement or recovery outcomes. E4 and E5 remain pending.
+**E3 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 147 tests in 0.293 seconds on Windows with Python 3.13.15. This includes 29 unchanged E1 tests, 49 unchanged E2 tests, and 69 E3 tests. Python 3.12 was outside this run. E3 was committed locally as `1224146d8bb90e2e9c967e1185976e56b785bd13`, directly above E2 commit `8c72c9d81d850741639cce83e93a29b4ea596ab2`. Tests used synthetic data and did not measure live enforcement or recovery outcomes.
+
+## E4 implementation and verified test result
+
+**E4 is implemented and tested offline.** E4 recomputes E3, E2 and E1 for the supplied proposal, clock and trusted inputs. Disruptive dry-run decisions require an exact authoritative approval binding, verified role and scope, current approval and grant coverage, and all mandatory upstream checks. Passive investigation may proceed without a containment approval. E4 issues no live enforcement permission and performs no action. See [the E4 design](research_docs/E4_Defensive_Authorization_Design.md).
+
+Initial validation with `python -m unittest discover -s research_tests -v` passed all 195 tests in 0.389 seconds on Windows with Python 3.13.15. This includes 29 E1, 49 E2, 69 E3, and 48 E4 tests. The local Python launcher listed only 3.13. The suite used synthetic inputs and did not measure real authority, enforcement, or availability outcomes.
+
+**E4 adversarial review complete.** The baseline rerun passed all 195 tests in 0.417 seconds. Six failing synthetic tests reproduced five issues involving upstream support expiry, explicit denial precedence, scheduled veto authority, custom object callbacks, and delegated throttle rates. E4 now caps decision expiry at known support boundaries, validates scheduled veto authority even when another gate defers, guards the upstream input boundary, and requires explicit rate limits for throttle grants.
+
+**E4 milestone complete.** Final offline validation with `python -m unittest discover -s research_tests -v` passed all 204 tests in 0.523 seconds on Windows with Python 3.13.15. This includes 29 E1, 49 E2, 69 E3, and 57 E4 tests. Python 3.12 was outside this run. E4 remains dry-run only and relies on current authorization snapshots. Its replay identifier does not enforce uniqueness across requests.
 
 ## Known limitations
 
@@ -55,16 +65,23 @@ The initial `python -m unittest discover -s research_tests -v` run on Windows wi
 - Replay detection and cross-observation contradictions are scoped to one bundle. Connected grouping can reduce the reported corroboration count when collectors overlap transitively. Bundle construction and evidence correlation remain separate concerns.
 - E2 assumes accurate independently provisioned asset mappings, proxy correlations, sensor source semantics, and synchronized clocks. It does not ingest live inventory, resolve per-flow NAT or proxy chains, or establish malicious intent or containment suitability.
 - E3 assumes independently provisioned reviews and exact capability attestations, reliable clocks, and complete current inventory, dependency, and withdrawal records. An offline evaluation cannot discover an omitted revocation. E3 supports single-IP proposals, refuses known collateral impact, and does not verify live expiry, recovery, or rollback outcomes. The E1 address-normalization limitation is preserved and covered by an E3 regression test.
+- E4 assumes authenticated independent producers and complete current authorization snapshots. Public decision and replay fingerprints are descriptive and do not prove identity or consumption. Cross-request replay prevention and live authorization are outside E4. The E1 mixed IPv4 and IPv4-mapped IPv6 rejection remains unchanged and is covered by an E4 regression.
+- The E4 review reproduced a direct E3 boundary limitation where an arbitrary root object's `__class__` callback could run before evidence validation. E4 rejects unsupported root input types before invoking E3. E3 remains unchanged, and untrusted objects must cross the application boundary as plain data.
 - Synthetic unit tests verify the covered rules. Comparative operational effectiveness, disruption rates, and scientific novelty have not been established.
 
 ## Pending roadmap
 
-| Phase | Proposed work |
-| --- | --- |
-| E4 | Defensive Action Authorization Engine |
-| E5 | Independent Enforcement Verification Engine |
-| E6 | Comparative experimental evaluation |
-| E7 | Research and copyright documentation |
+1. E5 Independent Enforcement Verification.
+3. Cross-engine security and compatibility review.
+4. AICI capability audit and I1–I6 implementation.
+5. CICIDS2017 and UNSW-NB15 dataset evaluation.
+6. Controlled attack-resilient defence benchmark.
+7. Baseline versus proposed framework comparative experiments.
+8. Professional dashboard redesign and research visualization.
+9. Offline anonymous presentation mode.
+10. Final presentation evidence and research documentation.
+
+Dataset evaluation must report detection performance separately from defensive decision correctness. Traffic labels do not provide ground truth for authenticity, attribution, authorization, or availability.
 
 ## Approved supporting workstream — AICI (pending)
 
