@@ -347,7 +347,7 @@
   async function api(path, opts = {}) {
     const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
 
-    if (window.SOC_ANALYST_TOKEN) {
+    if (window.SOC_ANALYST_TOKEN && !headers.Authorization) {
       headers.Authorization = `Bearer ${window.SOC_ANALYST_TOKEN}`;
     }
 
@@ -373,6 +373,61 @@
 
     return response.json();
   }
+
+  const operationalStatus = document.getElementById('operational-observations');
+  const contextResult = document.getElementById('context-result');
+  const contextForm = document.getElementById('context-form');
+  let contextVersion = 0;
+
+  async function refreshOperationalContext() {
+    if (!operationalStatus) return;
+    const token = window.SOC_ANALYST_TOKEN;
+    try {
+      const data = await api('/api/soc/context', {cache:'no-store'});
+      if (token !== window.SOC_ANALYST_TOKEN) return;
+      const open = Object.entries(data.incidents).reduce((n, [state, count]) => n + (state === 'CLOSED' ? 0 : count), 0);
+      const closed = data.incidents.CLOSED || 0;
+      const severity = Object.entries(data.severity).map(([label, count]) => `${label}: ${count}`).join(', ');
+      operationalStatus.textContent = `${data.alerts} stored alerts · ${open} open / ${closed} closed incidents · SOC API ${data.service_status} · Sensors ${data.sensor_status} · Last receipt ${data.last_receipt || 'UNKNOWN'}${severity ? ` · Alert severity ${severity}` : ''}`;
+    } catch (_) {
+      operationalStatus.textContent = 'Operational observations unavailable · UNKNOWN';
+    }
+  }
+
+  if (contextForm) contextForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const version = ++contextVersion;
+    const token = window.SOC_ANALYST_TOKEN;
+    const key = document.getElementById('context-key').value;
+    const value = document.getElementById('context-query').value.trim();
+    contextResult.textContent = 'Loading stored evidence…';
+    try {
+      const data = await api(`/api/soc/context/investigation?${new URLSearchParams({[key]:value})}`, {cache:'no-store'});
+      if (version !== contextVersion || token !== window.SOC_ANALYST_TOKEN) return;
+      contextResult.replaceChildren();
+      const summary = document.createElement('p');
+      summary.textContent = `Stored evidence ${data.event.event_id} · ${data.event.signature} · ${data.event.source_ip} → ${data.event.target_ip || 'UNKNOWN'} · ${data.event.detection_reason || 'Trigger explanation unavailable'}${data.history_truncated ? ' · bounded history' : ''}`;
+      contextResult.append(summary);
+      const sections = [
+        ['Trigger and evidence references', data.investigation.I1_explanation],
+        ['IP history and reported ownership', {history:data.investigation.I2_history, identity:data.investigation.I3_reputation}],
+        ['Event timeline and stored incident audit notes', {timeline:data.investigation.I4_timeline, notes:data.audit_notes}],
+        ['Evidence-linked investigation report', data.investigation.I5_report],
+        ['E1–E5 read-only advisory', data.advisory]
+      ];
+      for (const [title, value] of sections) {
+        const details = document.createElement('details');
+        const heading = document.createElement('summary');
+        heading.textContent = title;
+        const body = document.createElement('pre');
+        body.textContent = value ? JSON.stringify(value, null, 2) : 'UNKNOWN';
+        details.append(heading, body);
+        contextResult.append(details);
+      }
+    } catch (_) {
+      if (version === contextVersion) contextResult.textContent = 'Investigation unavailable. Check the lookup and analyst session.';
+    }
+  });
 
   // =========================================================================
   // Single-Page View Router
@@ -846,7 +901,7 @@
     try {
       const data = await api("/api/soc/telemetry/status");
       if (telemetryStatusText) {
-        telemetryStatusText.textContent = data.pipeline_status || "Operational";
+        telemetryStatusText.textContent = data.last_successful_receipt ? "Receipt recorded" : "Unknown · no receipt recorded";
       }
       if (telemetryLastSeen) {
         telemetryLastSeen.textContent = data.last_event_time ? getRelativeTime(data.last_event_time) : "None recorded";
@@ -861,7 +916,11 @@
         telemetryCountUnknown.textContent = (data.classification_counts && data.classification_counts.unknown) || 0;
       }
     } catch (_) {
-      // Non-blocking telemetry banner update
+      if (telemetryStatusText) telemetryStatusText.textContent = 'UNKNOWN';
+      if (telemetryLastSeen) telemetryLastSeen.textContent = 'UNKNOWN';
+      for (const counter of [telemetryCountAttacks, telemetryCountAnomalies, telemetryCountUnknown]) {
+        if (counter) counter.textContent = '—';
+      }
     }
   }
 
@@ -2398,7 +2457,7 @@
       }
       tdTarget.append(ipDiv);
       const hostDiv = node("div", "text-xs muted mono-text");
-      hostDiv.textContent = `Host: ${act.enforcement_host || "CN-Server (192.168.31.91)"}`;
+      hostDiv.textContent = `Host: ${act.enforcement_host || "UNVERIFIED"}`;
       tdTarget.append(hostDiv);
       tr.append(tdTarget);
 
@@ -2559,6 +2618,8 @@
   // GLOBAL REFRESH
   // =========================================================================
   async function refresh(isManual = false) {
+    const token = window.SOC_ANALYST_TOKEN;
+    if (!token) return;
     if (isGlobalRefreshing) return;
     isGlobalRefreshing = true;
 
@@ -2574,6 +2635,7 @@
       }
 
       const data = await api("/api/soc/mitre-matrix");
+      if (token !== window.SOC_ANALYST_TOKEN) return;
       renderMitreMatrix(data);
       if (data.soar_mode) {
         updateSoarModeBadges(data.soar_mode);
@@ -2587,7 +2649,7 @@
             fetchIncidents(),
             fetchAlerts(),
             fetchResponseActions(),
-            fetchTelemetryStatus()
+            fetchTelemetryStatus(), refreshOperationalContext()
           ]);
         } else if (currentView === "alerts") {
           await Promise.allSettled([fetchAlerts(), fetchTelemetryStatus()]);
@@ -2613,13 +2675,15 @@
         showToast("Dashboard telemetry refreshed", "success");
       }
     } catch (e) {
+      if (token !== window.SOC_ANALYST_TOKEN) return;
       if (error) {
         error.textContent = `Unable to load matrix: ${e.message}`;
         error.hidden = false;
       }
 
-      if (e.message && e.message.includes("401")) {
-        updateAuthBadge(window.SOC_ANALYST_TOKEN ? "error" : "unauthenticated", e.message);
+      if (e.status === 401) {
+        resetToken();
+        updateAuthBadge("error", "This server rejected the saved token. Enter its current analyst token.");
       } else {
         updateAuthBadge("error", e.message);
       }
@@ -2638,28 +2702,50 @@
   // =========================================================================
   // TOKEN MANAGEMENT
   // =========================================================================
-  function setToken(token) {
+  let tokenAttempt = 0;
+
+  async function setToken(token) {
     const cleanToken = (token || "").trim();
     if (!cleanToken) {
       showToast("Please enter an ANALYST_TOKEN before setting.", "error");
-      return;
+      return false;
     }
 
+    const attempt = ++tokenAttempt;
+    updateAuthBadge("checking");
+    try {
+      await api("/api/soc/mitre-matrix", { headers: { Authorization: `Bearer ${cleanToken}` }, cache: "no-store" });
+    } catch (e) {
+      if (attempt !== tokenAttempt) return false;
+      const message = e.status === 401
+        ? "Token rejected. Paste the One-run analyst token from the current SOC preview terminal."
+        : `Unable to verify analyst token: ${e.message}`;
+      updateAuthBadge(window.SOC_ANALYST_TOKEN ? "authenticated" : "error", message);
+      showToast(message, "error");
+      return false;
+    }
+    if (attempt !== tokenAttempt) return false;
+    contextVersion++;
+    if (contextResult) contextResult.replaceChildren();
     window.SOC_ANALYST_TOKEN = cleanToken;
     try {
       sessionStorage.setItem("SOC_ANALYST_TOKEN", cleanToken);
-      localStorage.setItem("SOC_ANALYST_TOKEN", cleanToken);
+      localStorage.removeItem("SOC_ANALYST_TOKEN");
     } catch (_) {}
 
     if (tokenInput) tokenInput.value = cleanToken;
     if (modalTokenInput) modalTokenInput.value = cleanToken;
-    updateAuthBadge("checking");
-    refresh(true);
-    showToast("Analyst token configured and saved", "success");
+    updateAuthBadge("authenticated");
+    refresh();
+    showToast("Analyst token verified by this server", "success");
+    return true;
   }
 
-  function clearToken() {
+  function resetToken() {
     window.SOC_ANALYST_TOKEN = "";
+    contextVersion++;
+    if (contextResult) contextResult.replaceChildren();
+    if (operationalStatus) operationalStatus.textContent = 'Operational observations unavailable · UNKNOWN';
     try {
       sessionStorage.removeItem("SOC_ANALYST_TOKEN");
       localStorage.removeItem("SOC_ANALYST_TOKEN");
@@ -2667,8 +2753,12 @@
 
     if (tokenInput) tokenInput.value = "";
     if (modalTokenInput) modalTokenInput.value = "";
+  }
+
+  function clearToken() {
+    tokenAttempt++;
+    resetToken();
     updateAuthBadge("unauthenticated");
-    refresh(true);
     showToast("Analyst session cleared", "info");
   }
 
@@ -3191,9 +3281,8 @@
       });
     }
     if (modalBtnSaveToken && modalQuickToken) {
-      modalBtnSaveToken.addEventListener("click", () => {
-        if (modalTokenInput) setToken(modalTokenInput.value);
-        modalQuickToken.hidden = true;
+      modalBtnSaveToken.addEventListener("click", async () => {
+        if (modalTokenInput && await setToken(modalTokenInput.value)) modalQuickToken.hidden = true;
       });
     }
     if (modalBtnClearToken && modalQuickToken) {
@@ -3328,7 +3417,8 @@
 
   // Restore persisted auth token
   try {
-    const savedToken = sessionStorage.getItem("SOC_ANALYST_TOKEN") || localStorage.getItem("SOC_ANALYST_TOKEN") || "";
+    const savedToken = sessionStorage.getItem("SOC_ANALYST_TOKEN") || "";
+    localStorage.removeItem("SOC_ANALYST_TOKEN");
     if (savedToken && !window.SOC_ANALYST_TOKEN) {
       window.SOC_ANALYST_TOKEN = savedToken;
       if (tokenInput) tokenInput.value = savedToken;

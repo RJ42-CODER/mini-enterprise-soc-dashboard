@@ -11,7 +11,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard_component.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard_component.css', v=cache_bust) }}">
 </head>
 
 <body class="soc-body">
@@ -123,13 +123,14 @@
 
         <div class="topbar-right">
           <div class="soc-status-badges">
-            <span class="badge badge-pulse" title="Real-time telemetry event listener active"><span class="pulse-indicator"></span>LIVE MONITOR</span>
-            <span class="badge badge-neutral" title="SOC Telemetry API Endpoint">127.0.0.1:8443</span>
+            <span class="badge badge-neutral">OPERATIONAL SOC</span>
+            <span class="badge badge-neutral" title="Configured SOC listener port">HTTP :{{ soc_port }}</span>
             <span id="soar-mode-badge" class="badge {{ 'badge-amber' if soar_dry_run else 'badge-green' }}" title="{{ 'Safe simulation mode enabled' if soar_dry_run else 'Live host containment enforcement enabled' }}">SOAR: {{ soar_mode or 'DRY-RUN' }}</span>
             <span id="soc-clock" class="soc-clock mono-text">UTC --:--:--</span>
           </div>
 
           <div class="topbar-actions">
+            <a class="btn btn-outline" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Research &amp; Simulation</a>
             <!-- Analyst Token Quick Indicator Pill -->
             <button type="button" id="btn-quick-token" class="auth-pill-btn" title="Click to manage Analyst Session Token">
               <span id="auth-status-badge" class="auth-badge status-unauthenticated">● Token Not Set</span>
@@ -164,6 +165,27 @@
             <button type="button" class="btn btn-sm btn-primary" id="btn-banner-auth">Set Token</button>
           </div>
 
+          <section class="mitre-panel" aria-labelledby="operational-context-title">
+            <h2 id="operational-context-title">Operational context</h2>
+            <p id="operational-observations" role="status">Telemetry, counters and service state are unverified until an analyst connects.</p>
+            <details>
+              <summary>Configured topology and asset inventory</summary>
+              <ul>
+                <li>Guest · 192.168.10.0/24 · gateway 192.168.10.1 · Kali 192.168.10.10</li>
+                <li>Employee · 192.168.20.0/24 · gateway 192.168.20.1 · reserved</li>
+                <li>Server · 192.168.30.0/24 · gateway 192.168.30.1 · CN-Server 192.168.30.10 · Secure-Dashboard 192.168.30.20</li>
+              </ul>
+              <p>Reference configuration: NAT disabled, default-deny router forwarding, Nginx :80, portal backend loopback :5000, SOC HTTP :8443, WAF MONITOR and SOAR DRY-RUN. Router and portal runtime status: UNVERIFIED.</p>
+            </details>
+            <form id="context-form" class="context-query">
+              <label for="context-key">Lookup by</label>
+              <select id="context-key"><option value="source_ip">Source IP</option><option value="event_id">Event ID</option></select>
+              <label for="context-query" class="sr-only">Lookup value</label>
+              <input id="context-query" maxlength="128" required autocomplete="off">
+              <button type="submit" class="btn btn-outline">Investigate</button>
+            </form>
+            <div id="context-result" aria-live="polite"></div>
+          </section>
           <!-- Operational KPI Summary Cards -->
           <div class="kpi-summary-grid" aria-label="Security Metrics Summary">
             <div class="kpi-card" id="card-stat-resilience">
@@ -302,8 +324,7 @@
           <!-- Telemetry Health & Status Banner -->
           <div id="telemetry-health-banner" class="telemetry-health-banner" style="display:flex; align-items:center; justify-content:space-between; background:rgba(30,41,59,0.7); border:1px solid rgba(148,163,184,0.15); border-radius:8px; padding:10px 16px; margin-bottom:14px; font-size:0.85rem;">
             <div style="display:flex; align-items:center; gap:10px;">
-              <span class="status-dot status-dot-online" style="width:9px; height:9px; background:#10b981; border-radius:50%; display:inline-block;"></span>
-              <span><strong>Telemetry Pipeline:</strong> <span id="telemetry-status-text">Operational</span></span>
+              <span><strong>Telemetry receipts:</strong> <span id="telemetry-status-text">UNKNOWN</span></span>
               <span class="text-xs muted">| Last Telemetry: <span id="telemetry-last-seen" class="mono-text">--</span></span>
             </div>
             <div style="display:flex; gap:16px;">
@@ -793,7 +814,7 @@
               </div>
               <div id="auth-helper-msg" class="auth-helper-msg">
                 <span class="auth-helper-lock">🔒 Local-only:</span> Requests send
-                <code>Authorization: Bearer &lt;token&gt;</code> to <code>http://127.0.0.1:8443/api/soc/mitre-matrix</code>.
+                <code>Authorization: Bearer &lt;token&gt;</code> to the same-origin <code>/api/soc/mitre-matrix</code> endpoint.
               </div>
             </section>
 
@@ -805,7 +826,7 @@
               <div class="settings-info-grid">
                 <div class="info-item">
                   <span class="info-label">FLASK BACKEND HOST</span>
-                  <span class="mono-text">127.0.0.1:8443 (HTTP)</span>
+                  <span class="mono-text">Configured HTTP port {{ soc_port }}</span>
                 </div>
                 <div class="info-item">
                   <span class="info-label">DATABASE PERSISTENCE</span>
@@ -849,7 +870,7 @@
               </div>
               <div class="guidance-col">
                 <h4>Localhost Development</h4>
-                <p>API runs bound to <code>127.0.0.1:8443</code>. Production deployments must place this interface behind an
+                <p>The isolated preview listens on loopback. Production deployments must place this interface behind an
                   external TLS reverse proxy before exposing to remote networks.</p>
               </div>
             </div>
@@ -1008,19 +1029,6 @@
     </div>
   </div>
 
-  <!-- Main Dashboard Script with automatic token bootstrapping and cache busting -->
-  <script>
-    (function() {
-      const serverToken = "{{ analyst_token }}";
-      if (serverToken && serverToken !== "None") {
-        window.SOC_ANALYST_TOKEN = serverToken;
-        try {
-          sessionStorage.setItem("SOC_ANALYST_TOKEN", serverToken);
-          localStorage.setItem("SOC_ANALYST_TOKEN", serverToken);
-        } catch (_) {}
-      }
-    })();
-  </script>
   <script src="{{ url_for('static', filename='dashboard_component.js') }}?v={{ cache_bust }}"></script>
 </body>
 

@@ -135,6 +135,8 @@ class DashboardHTTPTests(ReplayFixture):
         status, html = self.request('/', token=False)
         self.assertEqual(status, 200)
         self.assertIn('Slot C2', html)
+        self.assertIn('href="http://127.0.0.1:8443/"', html)
+        self.assertIn('rel="noopener noreferrer"', html)
         self.assertNotIn(self.token, html)
         self.assertNotIn('Institute', html)
         self.assertEqual(self.request('/api/datasets', token=False)[0], 401)

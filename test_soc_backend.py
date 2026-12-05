@@ -2241,6 +2241,49 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
     Covers all 13 required scenarios from Section 9.
     """
 
+    def test_operational_context_requires_credentials_and_page_does_not_disclose_them(self):
+        page = self.client.get('/')
+        self.assertIn(b'http://127.0.0.1:8765/', page.data)
+        self.assertIn(b'rel="noopener noreferrer"', page.data)
+        self.assertNotIn(TEST_ANALYST_TOKEN.encode(), page.data)
+        for path in ('/api/soc/context', '/api/soc/context/investigation?source_ip=192.0.2.71'):
+            self.assertEqual(self.client.get(path).status_code, 401)
+            self.assertEqual(self.client.get(path, headers={'Authorization': f'Bearer {TEST_AGENT_TOKEN}'}).status_code, 401)
+
+    def test_operational_context_counts_stored_alerts_without_claiming_sensor_health(self):
+        analyst = {'Authorization': f'Bearer {TEST_ANALYST_TOKEN}'}
+        agent = {'Authorization': f'Bearer {TEST_AGENT_TOKEN}'}
+        before = self.client.get('/api/soc/context', headers=analyst).get_json()
+        response = self.client.post('/api/events', headers=agent, json={
+            'event_id':'context-count-fixture','source_ip':'192.0.2.71','signature':'PORT_SCAN','severity':'medium'})
+        self.assertLess(response.status_code, 300)
+        result = self.client.get('/api/soc/context', headers=analyst).get_json()
+        self.assertEqual(result['alerts'], before['alerts'] + 1)
+        self.assertEqual(result['sensor_status'], 'UNVERIFIED')
+        self.assertEqual(result['portal_status'], 'UNVERIFIED')
+        self.assertEqual(result['configured_soar_mode'], 'DRY_RUN')
+
+    def test_stored_evidence_produces_read_only_advisory_without_trusted_provenance(self):
+        analyst = {'Authorization': f'Bearer {TEST_ANALYST_TOKEN}'}
+        agent = {'Authorization': f'Bearer {TEST_AGENT_TOKEN}'}
+        for suffix in ('first', 'second'):
+            response = self.client.post('/api/events', headers=agent, json={
+                'event_id':f'context-{suffix}', 'source_ip':'192.0.2.72', 'signature':'PORT_SCAN', 'severity':'medium'})
+            self.assertLess(response.status_code, 300)
+        with db(self.test_db_path) as conn:
+            before = conn.execute('SELECT COUNT(*) FROM response_actions').fetchone()[0]
+        reply = self.client.get('/api/soc/context/investigation?event_id=context-first', headers=analyst)
+        self.assertEqual(reply.status_code, 200)
+        data = reply.get_json()
+        self.assertEqual(data['event']['event_id'], 'context-first')
+        self.assertEqual(data['investigation']['I2_history']['event_frequency'], 2)
+        self.assertIsNone(data['advisory']['source_provenance'])
+        self.assertIn('TRUSTED_PROVENANCE_BINDING_REQUIRED', data['advisory']['evidence_reliability']['reasons'])
+        self.assertFalse(data['advisory']['live_enforcement_permitted'])
+        self.assertIn('no-store', reply.headers['Cache-Control'])
+        with db(self.test_db_path) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM response_actions').fetchone()[0], before)
+
     def test_01_no_detected_techniques_resilience_is_na(self):
         """Scenario 1: No detected techniques returns resilience_index as None (N/A) with 0 detected."""
         analyst_h = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}

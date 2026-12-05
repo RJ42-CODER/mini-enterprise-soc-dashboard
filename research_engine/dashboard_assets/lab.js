@@ -43,6 +43,7 @@ function show(name) {
   for (const section of document.querySelectorAll('.view')) section.hidden = section.id !== name;
   for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-current', String(button.dataset.view === name));
   document.querySelector('nav').hidden = name === 'presentation';
+  byId('operational-link').hidden = name === 'presentation';
 }
 
 function execute(callback) {

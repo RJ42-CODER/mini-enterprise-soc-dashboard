@@ -673,6 +673,10 @@ a:hover {
 }
 
 /* Notice Banners */
+.notice-banner[hidden] {
+  display: none;
+}
+
 .notice-banner {
   display: flex;
   align-items: center;

@@ -2112,14 +2112,99 @@ def index():
         )
         return jsonify(error="Forbidden: Host IP not authorized"), 403
     dry = is_soar_dry_run()
-    tok = get_analyst_token() or ""
     return render_template(
         "index.html",
         soar_dry_run=dry,
         soar_mode="DRY-RUN" if dry else "ENFORCEMENT",
-        analyst_token=tok,
+        soc_port=get_port(),
         cache_bust=int(time.time())
     )
+
+
+@app.get('/api/soc/context')
+@auth('analyst')
+def operational_context():
+    """Read observed counts and kept-separate configuration references."""
+    with read_operational_snapshot() as c:
+        alerts = c.execute('SELECT COUNT(*) FROM alerts').fetchone()[0]
+        incidents = dict(c.execute('SELECT status, COUNT(*) FROM incidents GROUP BY status').fetchall())
+        severity = dict(c.execute('SELECT severity, COUNT(*) FROM alerts GROUP BY severity').fetchall())
+        last = c.execute("SELECT MAX(timestamp) FROM ingestion_telemetry WHERE status = 'SUCCESS'").fetchone()[0]
+    return jsonify(alerts=alerts, incidents=incidents, severity=severity, last_receipt=last,
+                   telemetry_status='RECEIPT_RECORDED' if last else 'UNKNOWN', service_status='RESPONDING',
+                   sensor_status='UNVERIFIED', portal_status='UNVERIFIED', router_status='UNVERIFIED',
+                   configured_port=get_port(), configured_soar_mode='DRY_RUN' if is_soar_dry_run() else 'ENFORCEMENT')
+
+
+@contextmanager
+def read_operational_snapshot():
+    uri = Path(get_db_path()).resolve().as_uri() + '?mode=ro'
+    connection = sqlite3.connect(uri, uri=True, timeout=5)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute('BEGIN')
+        yield connection
+    finally:
+        connection.close()
+
+
+@app.get('/api/soc/context/investigation')
+@auth('analyst')
+def operational_investigation():
+    """Build a read-only, bounded report from existing operational records."""
+    from research_engine import ActionKind, PipelineContext, PipelineRequest, ProposedAction, evaluate_research_pipeline
+    from research_engine.analyst_investigation import InvestigationContext, investigate
+
+    ip = request.args.get('source_ip', '')
+    focus_id = request.args.get('event_id', '')
+    if len(ip) > 45 or len(focus_id) > 128 or bool(ip) == bool(focus_id):
+        return jsonify(error='Provide one valid source IP or event ID'), 400
+    if ip:
+        try:
+            ip = str(ipaddress.ip_address(ip))
+        except ValueError:
+            return jsonify(error='Invalid source IP'), 400
+    columns = ('event_id, source_ip, destination_ip AS target_ip, timestamp, signature, incident_id, '
+               'substr(detection_reason, 1, 160) AS detection_reason, detection_method, threshold_value, observed_value')
+    with read_operational_snapshot() as c:
+        focus = c.execute(f'SELECT {columns} FROM alerts WHERE event_id = ?', (focus_id,)).fetchone() if focus_id else None
+        if focus_id and focus is None:
+            return jsonify(error='Alert not found'), 404
+        if focus is not None:
+            ip = focus['source_ip']
+        rows = c.execute(f'SELECT {columns} FROM alerts WHERE source_ip = ? ORDER BY id DESC LIMIT 101', (ip,)).fetchall()
+        incidents = c.execute('SELECT incident_id, source_ip, classification FROM incidents '
+                              'WHERE source_ip = ? ORDER BY incident_id DESC LIMIT 101', (ip,)).fetchall()
+        notes = c.execute('SELECT n.incident_id, n.note_id, n.created_at, substr(n.note_text, 1, 160) AS note_text '
+                          'FROM incidents i JOIN incident_notes n USING (incident_id) '
+                          'WHERE i.source_ip = ? ORDER BY n.note_id DESC LIMIT 30', (ip,)).fetchall()
+    if not rows:
+        return jsonify(error='No stored alerts for this IP'), 404
+    def normalize(row):
+        item = dict(row)
+        for name in ('threshold_value', 'observed_value'):
+            value = item[name]
+            if type(value) not in (float, int) or not math.isfinite(value):
+                item[name] = None
+        return item
+
+    focus = normalize(focus or rows[0])
+    if not focus['event_id']:
+        return jsonify(error='Stored alert has no evidence identifier'), 422
+    events = [normalize(row) for row in rows[:100] if row['event_id'] and row['event_id'] != focus['event_id']]
+    events.append(focus)
+    clock = datetime.now(timezone.utc)
+    report = investigate(focus['event_id'], events, [dict(item) for item in incidents[:100]], reference_time=clock,
+                         context=InvestigationContext(internal_networks=('192.168.10.0/24', '192.168.20.0/24', '192.168.30.0/24')))
+    # Stored operational telemetry carries no independent research provenance or authorization.
+    advisory = evaluate_research_pipeline(PipelineRequest([focus], ProposedAction(ActionKind.LOG_MONITOR, (ip,))),
+                                          PipelineContext(), reference_time=clock)
+    response = jsonify(event=focus, investigation=report, advisory=advisory.to_dict(),
+                   advisory_scope='READ_ONLY', history_scope='RECENT_STORED_RECORDS',
+                   history_truncated=len(rows) > 100 or len(incidents) > 100,
+                   audit_notes=[dict(note) for note in notes])
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 @app.get("/api/health")
 def health():

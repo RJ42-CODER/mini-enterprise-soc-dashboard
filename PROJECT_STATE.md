@@ -104,9 +104,16 @@ The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression fai
 
 ## Pending roadmap
 
-1. Independently review the Phase 8 Research Lab before its local milestone commit.
+1. Review the Phase 9 working tree and validate the deployment settings in a separately authorized runtime session.
 2. Run comparative experiments against the existing baseline with defensible dataset partitions.
 3. Prepare the controlled laboratory demonstration and final evidence for 8 December 2026, slot C2.
+
+## Phase 9 operational SOC modernization
+
+- Phase 8 was committed locally as `780a6154c037fac715e78770f9f517c842fc85d5`. Phase 9 remains uncommitted.
+- The [Phase 9 audit and launch guide](research_docs/Phase_9_Operational_SOC.md) distinguishes corrected example settings from runtime evidence and records legacy firewall and service migration work.
+- The operational UI now presents stored counters, receipt status, configured topology, AICI history and an evidence-linked advisory with no trusted provenance. The Research Lab retains separate storage, credentials and presentation mode. A source-only loopback preview is available using `python -B -m research_tests.run_isolated_soc --preview`.
+- Windows Python 3.13.15 passed 293 research tests and 165 isolated operational tests. No live network service health or containment outcomes were measured.
 
 ## Approved datasets and demonstration plan
 
