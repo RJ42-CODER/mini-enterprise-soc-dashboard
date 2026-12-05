@@ -91,15 +91,22 @@ The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression fai
 - The offline AICI projection implements six baseline modules over isolated snapshots. Source-derived history, trusted review provenance, and evidence-bound pipeline assessments are kept distinct. See the [Phase 7 design and dashboard contracts](research_docs/Phase_7_Offline_Datasets_and_AICI.md).
 - The [bounded offline smoke](research_docs/Phase_7_Offline_Smoke.json) evaluated 30 of 30 synthetic presentation records in three groups with zero rejections. It scanned 240 actual labelled-flow CSV records, excluded four duplicates, and evaluated 236. The existing volume heuristic returned 225 `NORMAL_FLOW` and 11 `ANOMALOUS_FLOW_RATE` outputs. Every public-data E5 result was `PENDING`. No detection accuracy or live availability was measured.
 - Phase 7 milestone review reproduced and corrected inclusion of future-dated events in AICI history. The full suite passed 282 tests in 1.691 seconds on Windows with Python 3.13.15. All 281 previously passing tests were preserved. Rehashing confirmed all 19 audited source files and four ARDB JSONL files matched their recorded SHA-256 values. Python 3.12 was unavailable.
-- Remaining gaps include unbiased comparative trials, separately authored holdout scenarios, trustworthy alignment of CICIDS wall-clock times, authenticated review storage, isolation and replay controls, and dashboard wiring. The conservative E1 mixed-address limitation remains in force. Presentation is 8 December 2026, slot C2.
+- Remaining Phase 7 gaps included unbiased comparative trials, separately authored holdout scenarios, trustworthy alignment of CICIDS wall-clock times, and authenticated review storage. The conservative E1 mixed-address limitation remains in force. Presentation is 8 December 2026, slot C2.
+
+## Phase 8 Research Lab
+
+- Phase 7 was committed locally as `4371edb34c6a1d70dc0aef05ccbf0628214831a8`. The working tree and index were clean before Phase 8 development.
+- The [Research Lab](research_docs/Phase_8_Research_Lab.md) provides isolated dataset replay, a read-only investigation dashboard and an anonymized Slot C2 presentation. It binds to loopback and keeps research state outside the operational SOC. Launch with `python -B -m research_engine.research_dashboard`.
+- Windows Python 3.13.15 passed 292 research tests and 162 unchanged operational SOC tests. The latter ran from a temporary source-only copy, with external network and subprocess calls blocked and without operational credentials or databases.
+- The actual-data loopback smoke replayed 30 synthetic presentation records in three cases and 240 CICIDS Friday DDoS records without rejections. The public sample yielded 125 packet-volume heuristic alerts and 240 E5 `PENDING` results. No accuracy or measured live availability was established.
+- Headless Chrome verified login, the three presentation cards, incident selection and all five decision stages at a 390-pixel mobile viewport.
+- Phase 8 milestone validation passed 293 research and 162 isolated operational tests. Independent review reproduced premature access to incomplete case reports and verified the correction. Replay investigations bind the selected evidence ID, local dataset selection rechecks directory containment, and duplicate bearer headers are rejected. The dataset smoke counts were unchanged. Persistent multi-user research storage, live-lab ingestion and comparative research results remain pending.
 
 ## Pending roadmap
 
-1. Validate the Phase 7 changes for a future local milestone commit.
-2. Implement isolated storage and controls for Dataset Replay Lab.
-3. Connect the offline report and replay contracts to the dashboard and anonymous presentation mode.
-4. Run comparative experiments against the existing baseline with defensible dataset partitions.
-5. Prepare the controlled laboratory demonstration and final evidence for 8 December 2026, slot C2.
+1. Independently review the Phase 8 Research Lab before its local milestone commit.
+2. Run comparative experiments against the existing baseline with defensible dataset partitions.
+3. Prepare the controlled laboratory demonstration and final evidence for 8 December 2026, slot C2.
 
 ## Approved datasets and demonstration plan
 
@@ -112,9 +119,9 @@ The immediate competition scope contains exactly two datasets. UNSW-NB15 and ToN
 
 Report detection performance separately from defensive decision correctness. Public traffic labels cannot establish authenticity, asset identity, authorization, enforcement or service availability. Avoid claiming ground truth for those properties from CICIDS2017 labels.
 
-- **Dataset Replay Lab** — Plan CSV, JSON and JSONL uploads, schema and file-size validation, adjustable replay speed, start, pause, resume and stop controls, a live alert feed, progress and reset, and isolated research storage. Label records `SYNTHETIC`, `PUBLIC_DATASET`, or `LIVE_LAB`. Replay must have no live automated enforcement.
+- **Dataset Replay Lab** — Phase 8 implemented isolated CSV, JSON and JSONL uploads and bounded replay. The Lab distinguishes synthetic fixtures, registered public data and unverified uploads. Live-lab input remains pending.
 - **Controlled lab demonstration** — Plan security-testing observations and dashboard alert visualization using the isolated Kali, CN-Router, CN-Server and Secure-Dashboard VMs. Preserve default-deny forwarding. No demonstration was executed during E5 implementation.
-- **Dashboard and presentation** — Plan a professional SOC overview, live and replayed alert streams, incident investigation, IP history and reputation, E1–E5 decision visualization, evidence provenance and reason codes, network topology, research metrics, and an offline anonymized presentation mode. These remain design work.
+- **Dashboard and presentation** — Phase 8 implemented the offline SOC overview, replayed event stream, incident and IP investigation, E1–E5 decisions, configured topology, research metrics, and anonymized Slot C2 presentation. The operational dashboard stays separate.
 
 ## Approved supporting workstream — AICI
 

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOC Research Lab</title>
+  <link rel="stylesheet" href="/lab.css">
+  <script defer src="/lab.js"></script>
+</head>
+<body>
+  <header class="top"><div><strong>SOC Research Lab</strong><span class="badge">Offline · dry-run only</span></div><button id="disconnect" hidden>Disconnect</button></header>
+  <main>
+    <form id="login" class="panel login">
+      <h1>Connect to Research Lab</h1>
+      <label>One-run token <input id="token" type="password" required autocomplete="off"></label>
+      <button class="primary">Connect</button>
+    </form>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <div id="workspace" class="workspace" hidden>
+      <nav aria-label="Research Lab sections">
+        <button data-view="overview">Overview</button><button data-view="replay">Replay Lab</button>
+        <button data-view="investigation">Investigation</button><button data-view="identity">IP Intelligence</button>
+        <button data-view="decisions">E1–E5 Decisions</button><button data-view="report">Report</button>
+        <button data-view="analytics">Research Analytics</button><button data-view="topology">Topology</button>
+        <button data-view="presentation">Presentation Mode</button>
+      </nav>
+      <div class="content">
+        <section id="overview" class="view"><h1>SOC overview</h1><div id="metrics" class="metrics"></div><section class="panel"><h2>Replay timeline</h2><div id="timeline"></div></section></section>
+        <section id="replay" class="view" hidden>
+          <h1>Dataset Replay Lab</h1>
+          <div class="panel">
+            <div class="row"><label>Local dataset <select id="dataset"></select></label><button id="load" class="primary">Preview dataset</button></div>
+            <form id="upload" class="row"><label>Flow dataset <input type="file" id="file" accept=".csv,.json,.jsonl" required></label><button>Upload</button></form>
+            <p id="metadata" class="muted">Select a dataset.</p>
+            <div class="row controls"><button data-action="start" class="primary">Start</button><button data-action="pause">Pause</button><button data-action="resume">Resume</button><button data-action="stop">Stop</button><button data-action="reset">Reset</button><label>Events per second <select id="speed"><option>1</option><option>2</option><option selected>5</option><option>10</option><option>20</option></select></label></div>
+            <label>Progress <progress id="progress" value="0" max="1"></progress></label><p id="counts"></p>
+          </div>
+          <section class="panel"><h2>Event stream</h2><div id="feed"></div></section>
+        </section>
+        <section id="investigation" class="view" hidden><h1>Incident investigation</h1><div id="incident" class="panel"></div></section>
+        <section id="identity" class="view" hidden><h1>IP intelligence</h1><div id="history" class="panel"></div></section>
+        <section id="decisions" class="view" hidden><h1>Research decision intelligence</h1><div id="stages" class="stage-grid"></div></section>
+        <section id="report" class="view" hidden><h1>Investigation report</h1><div class="row"><button id="copy">Copy anonymized JSON</button><button id="export">Export anonymized JSON</button></div><div id="report-data" class="panel"></div></section>
+        <section id="analytics" class="view" hidden><h1>Research analytics</h1><div id="analytics-data" class="panel"></div><button id="evaluation">Show offline ground-truth totals</button><div id="labels" class="panel" hidden></div></section>
+        <section id="topology" class="view" hidden><h1>Network topology</h1><p>Configured VirtualBox topology · Live status unmeasured</p>
+          <div class="topology" aria-label="Three isolated segments connected through CN-Router">
+            <div class="panel router"><h2>CN-Router</h2><p>Default-deny forwarding</p></div>
+            <div class="panel"><h2>Guest</h2><code>192.168.10.0/24</code><p>Kali · <code>192.168.10.10</code></p></div>
+            <div class="panel"><h2>Employee</h2><code>192.168.20.0/24</code><p>Reserved</p></div>
+            <div class="panel"><h2>Server</h2><code>192.168.30.0/24</code><p>CN-Server · <code>192.168.30.10</code></p><p>Secure-Dashboard · <code>192.168.30.20</code></p></div>
+          </div>
+        </section>
+        <section id="presentation" class="view" hidden><h1>Slot C2</h1><p class="muted">Attack-Resilient Automated Defence: Preventing Unintended Network Disruption in Enterprise Security Systems</p><div class="row"><button id="demo" class="primary">Start 30-record synthetic demonstration</button><button id="exit-demo">Exit presentation</button></div><p id="demo-progress" aria-live="polite"></p><div id="demo-cases" class="stage-grid"></div></section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
