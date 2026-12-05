@@ -2,7 +2,7 @@
 Research Engine package for the AAVISHKAR project:
 "Attack-Resilient Automated Defence: Preventing Unintended Network Disruption in Enterprise Security Systems".
 
-Contains the E1 Evidence Reliability Engine and E2 Source Attribution Engine.
+Contains the E1 Evidence Reliability, E2 Source Attribution, and E3 Action Proportionality engines.
 """
 
 from .evidence_reliability import (
@@ -34,6 +34,24 @@ from .source_attribution import (
     evaluate_source_attribution,
 )
 
+from .action_proportionality import (
+    ActionKind,
+    ActionRule,
+    Criticality,
+    Dependency,
+    EnforcementCapability,
+    Finding,
+    ProposedAction,
+    ProportionalityAssessment,
+    ProportionalityDecision,
+    ProportionalityPolicy,
+    ReviewedIntent,
+    TargetInventory,
+    ThreatReview,
+    action_proposal_digest,
+    evaluate_action_proportionality,
+)
+
 __all__ = [
     "CheckStatus",
     "ContradictionFinding",
@@ -58,4 +76,19 @@ __all__ = [
     "ProxyResolution",
     "SourceAttributionAssessment",
     "evaluate_source_attribution",
+    "ActionKind",
+    "ActionRule",
+    "Criticality",
+    "Dependency",
+    "EnforcementCapability",
+    "Finding",
+    "ProposedAction",
+    "ProportionalityAssessment",
+    "ProportionalityDecision",
+    "ProportionalityPolicy",
+    "ReviewedIntent",
+    "TargetInventory",
+    "ThreatReview",
+    "action_proposal_digest",
+    "evaluate_action_proportionality",
 ]
