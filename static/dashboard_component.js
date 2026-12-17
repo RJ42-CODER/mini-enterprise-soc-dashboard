@@ -380,6 +380,33 @@
   let contextVersion = 0;
   let operationalCounts = null;
   let displayedAlertIds = new Set();
+  const alertJourney = document.getElementById('alert-journey');
+  const incidentJourney = document.getElementById('incident-journey');
+  const journeyDialog = document.getElementById('operational-journey');
+  let journeyGeneration = 0;
+
+  async function openDecisionJourney(key,value) {
+    if (!value || !journeyDialog) return;
+    const generation = ++journeyGeneration;
+    const credential = window.SOC_ANALYST_TOKEN;
+    const overview = document.getElementById('operational-journey-overview');
+    const strip = document.getElementById('operational-stages');
+    const panel = document.getElementById('operational-stage-details');
+    strip.replaceChildren(); panel.replaceChildren();
+    overview.textContent = 'Loading selected evidence…';
+    if (!journeyDialog.open) journeyDialog.showModal();
+    try {
+      const data = await api(`/api/soc/context/investigation?${new URLSearchParams({[key]:value})}`,{cache:'no-store'});
+      if (generation !== journeyGeneration || !journeyDialog.open || credential !== window.SOC_ANALYST_TOKEN) return;
+      DecisionJourney.renderOverview(overview,data);
+      DecisionJourney.renderPipeline(strip,panel,data.advisory,{},data.assessment_scope,data.journey);
+    } catch (error) {
+      if (generation === journeyGeneration) overview.textContent = error.message;
+    }
+  }
+  if (alertJourney) alertJourney.onclick = () => openDecisionJourney('event_id',alertJourney.dataset.eventId);
+  if (incidentJourney) incidentJourney.onclick = () => openDecisionJourney('incident_id',selectedIncidentId);
+  journeyDialog?.addEventListener('close',() => { journeyGeneration++; });
 
   function renderOperationalCharts() {
     const countBy = field => Object.fromEntries(Array.from(allAlerts.reduce((counts,row) => {
@@ -792,7 +819,8 @@
       // Classification type badge
       const classType = alert.classification_type || "known_attack";
       const classBadgeCls = classType === "known_attack" ? "badge-red" : (classType === "suspicious_anomaly" ? "badge-amber" : "badge-purple");
-      const classBadgeText = classType === "known_attack" ? "KNOWN ATTACK" : (classType === "suspicious_anomaly" ? "SUSPICIOUS ANOMALY" : "UNKNOWN / OOD");
+      const classBadgeText = alert.signature === "AUTH_FAILURE" ? "AUTHENTICATION OBSERVATION"
+        : classType === "known_attack" ? "KNOWN ATTACK" : (classType === "suspicious_anomaly" ? "SUSPICIOUS ANOMALY" : "UNKNOWN / OOD");
       leftTop.append(node("span", `badge ${classBadgeCls}`, classBadgeText));
 
       // Detection method badge
@@ -837,7 +865,7 @@
       chips.append(ipChip);
 
       if (alert.destination_ip) {
-        chips.append(node("span", "meta-chip mono-text", `Dest: ${alert.destination_ip}:${alert.destination_port || 80}`));
+        chips.append(node("span", "meta-chip mono-text", `Dest: ${alert.destination_ip}${alert.destination_port ? `:${alert.destination_port}` : ""}`));
       }
       if (alert.http_method) {
         chips.append(node("span", "meta-chip mono-text", alert.http_method));
@@ -955,6 +983,7 @@
   async function openAlertDetailModal(identifier) {
     if (!modalAlertDetail) return;
     activeModalAlertId = identifier;
+    if (alertJourney) { alertJourney.disabled = true; delete alertJourney.dataset.eventId; }
 
     // Reset fields to loading state
     if (modalAlertTitle) modalAlertTitle.textContent = "Loading Alert Details...";
@@ -977,6 +1006,10 @@
     try {
       const res = await api(`/api/soc/alerts/${encodeURIComponent(identifier)}`);
       const alert = res.alert || {};
+      if (alertJourney && activeModalAlertId === identifier && alert.event_id) {
+        alertJourney.dataset.eventId = alert.event_id;
+        alertJourney.disabled = false;
+      }
       const notes = res.notes || [];
 
       if (modalAlertTitle) {
@@ -994,7 +1027,8 @@
         // Classification
         const cType = alert.classification_type || "known_attack";
         const cCls = cType === "known_attack" ? "badge-red" : (cType === "suspicious_anomaly" ? "badge-amber" : "badge-purple");
-        modalAlertBadges.append(node("span", `badge ${cCls}`, cType.toUpperCase()));
+        modalAlertBadges.append(node("span", `badge ${cCls}`, alert.signature === "AUTH_FAILURE"
+          ? "AUTHENTICATION OBSERVATION" : cType.toUpperCase()));
         // Detection Method
         const mType = alert.detection_method || "rule";
         modalAlertBadges.append(node("span", "badge badge-neutral", mType.toUpperCase()));
@@ -1017,7 +1051,7 @@
       // Attributes Grid
       if (modalAlertSourceIp) modalAlertSourceIp.textContent = alert.source_ip || "--";
       if (modalAlertDest) {
-        const destStr = alert.destination_ip ? `${alert.destination_ip}:${alert.destination_port || 80}` : "--";
+        const destStr = alert.destination_ip ? `${alert.destination_ip}${alert.destination_port ? `:${alert.destination_port}` : ""}` : "--";
         const protoStr = alert.protocol ? ` [${alert.protocol}]` : "";
         modalAlertDest.textContent = destStr + protoStr;
       }
@@ -1030,7 +1064,7 @@
         modalAlertModel.textContent = alert.model_name ? `${alert.model_name} (${alert.model_version || "1.0"})` : `${alert.detection_method || "rule"}`;
       }
       if (modalAlertReason) {
-        modalAlertReason.textContent = alert.evidence || alert.message || "No specific detection payload recorded.";
+        modalAlertReason.textContent = alert.detection_reason || alert.evidence || alert.message || "No specific detection payload recorded.";
       }
       if (modalAlertMetaJson) {
         modalAlertMetaJson.textContent = JSON.stringify(alert.metadata || {}, null, 2);
@@ -1385,7 +1419,7 @@
           } else if (actions.some(a => a.status === "EXPIRED" || a.is_expired)) {
             detailExpiryStr.textContent = "Expired";
           } else {
-            detailExpiryStr.textContent = "None / Permanent";
+            detailExpiryStr.textContent = "No active temporary control recorded";
           }
         }
 
@@ -1426,7 +1460,7 @@
         }
 
         if (summaryMitigatedCount) {
-          const verifiedMitigations = actions.filter(a => a.status === "VERIFIED" && !a.is_expired).length;
+          const verifiedMitigations = actions.filter(a => a.independently_verified).length;
           summaryMitigatedCount.textContent = verifiedMitigations;
         }
         if (summaryStatusVal) summaryStatusVal.textContent = inc.status || "NEW";
@@ -1489,17 +1523,30 @@
 
         // Populate Attack-Specific Response Policy Card & Dynamic Actions
         const incPolicyCard = document.getElementById("inc-policy-card");
-        const incPolicyStatusPill = document.getElementById("inc-policy-status-pill");
+        const incPolicyStatusPill = document.getElementById("inc-policy-capability-badge");
         const incPolicySig = document.getElementById("inc-policy-sig");
         const incPolicyAttackType = document.getElementById("inc-policy-attack-type");
         const incPolicyResponse = document.getElementById("inc-policy-response");
         const incPolicyDuration = document.getElementById("inc-policy-duration");
         const incPolicyVerification = document.getElementById("inc-policy-verification");
-        const incPolicyDescription = document.getElementById("inc-policy-description");
+        const incPolicyDescription = document.getElementById("inc-policy-desc");
+        const incPolicyScope = document.getElementById("inc-policy-scope");
+        const incPolicyName = document.getElementById("inc-policy-name");
+        const incPolicyAssessed = document.getElementById("inc-policy-assessed");
+        const incPolicyAssessedTarget = document.getElementById("inc-policy-assessed-target");
+        const incPolicyAuthorization = document.getElementById("inc-policy-authorization");
 
         const policy = inc.response_policy;
+        const review = inc.response_review;
         if (policy && incPolicyCard) {
           incPolicyCard.hidden = false;
+          if (incPolicyScope) incPolicyScope.textContent = policy.scope || "Unknown";
+          if (incPolicyName) incPolicyName.textContent = policy.policy_name || "Response policy";
+          if (incPolicyAssessed) incPolicyAssessed.textContent = review?.assessed_action || "Unavailable";
+          if (incPolicyAssessedTarget) incPolicyAssessedTarget.textContent = review?.assessed_target || "";
+          if (incPolicyAuthorization) incPolicyAuthorization.textContent = review
+            ? `Disruptive action has no research authorization. Requirements include ${review.missing_for_disruptive_action.join('; ')}. ${review.recommended_action}`
+            : "Research authorization information unavailable.";
           if (incPolicySig) incPolicySig.textContent = policy.signature || inc.signature || "N/A";
           if (incPolicyAttackType) incPolicyAttackType.textContent = policy.attack_type || "Attack Vector";
           if (incPolicyResponse) incPolicyResponse.textContent = policy.selected_response || "LOG_MONITOR";
@@ -1511,32 +1558,34 @@
           if (incPolicyVerification) incPolicyVerification.textContent = policy.verification_method || "N/A";
           if (incPolicyDescription) incPolicyDescription.textContent = policy.description || "N/A";
           if (incPolicyStatusPill) {
-            if (policy.is_supported) {
-              incPolicyStatusPill.className = "badge badge-verified";
-              incPolicyStatusPill.textContent = "SUPPORTED ENFORCEMENT";
-            } else {
-              incPolicyStatusPill.className = "badge badge-purple";
-              incPolicyStatusPill.textContent = "APP-LAYER PROTECTION (PENDING IMPLEMENTATION)";
-            }
+            incPolicyStatusPill.className = "badge badge-slate";
+            incPolicyStatusPill.textContent = review?.passive_only ? "Passive review only" : "Research assessment required";
           }
         }
 
         // Dynamically update containment action button text and tooltips
         if (btnWfRequestBlock) {
-          if (policy && !policy.is_supported) {
-            btnWfRequestBlock.textContent = `Apply Policy (${policy.selected_response})`;
-            btnWfRequestBlock.title = `Apply ${policy.selected_response} policy (Application-layer protection — pending instrumentation)`;
+          btnWfRequestBlock.disabled = !review || review.passive_only;
+          if (review?.passive_only) {
+            btnWfRequestBlock.textContent = "Monitor and investigate";
+            btnWfRequestBlock.title = review.recommended_action;
+          } else if (policy && !policy.is_supported) {
+            btnWfRequestBlock.textContent = `Request response review (${policy.action_type})`;
+            btnWfRequestBlock.title = "Record a request for research assessment";
           } else if (policy && policy.is_supported) {
             const durMin = policy.duration_seconds ? ` (${Math.round(policy.duration_seconds / 60)}m)` : "";
-            btnWfRequestBlock.textContent = `Request ${policy.selected_response}${durMin}`;
-            btnWfRequestBlock.title = `Queue supported host containment: ${policy.selected_response}`;
+            btnWfRequestBlock.textContent = `Request response review (${policy.action_type}${durMin})`;
+            btnWfRequestBlock.title = "Record a request for research assessment";
           } else {
             btnWfRequestBlock.textContent = "Request Containment";
             btnWfRequestBlock.title = "Queue SOAR Containment Block";
           }
         }
         if (btnSnapQuickContain) {
-          if (policy && !policy.is_supported) {
+          btnSnapQuickContain.disabled = !review || review.passive_only;
+          if (review?.passive_only) {
+            btnSnapQuickContain.textContent = "Monitor and investigate";
+          } else if (policy && !policy.is_supported) {
             btnSnapQuickContain.textContent = `⚡ Policy: ${policy.selected_response}`;
           } else if (policy && policy.is_supported) {
             btnSnapQuickContain.textContent = `⚡ Contain: ${policy.selected_response}`;
@@ -1680,7 +1729,7 @@
 
         incidentActionsContainer.replaceChildren();
         if (actions.length === 0) {
-          incidentActionsContainer.innerHTML = '<p class="muted p-no-actions">No response actions recorded for this incident. Use \'Request Containment\' to initiate a block.</p>';
+          incidentActionsContainer.append(node("p", "muted p-no-actions", "No response actions recorded for this incident."));
         } else {
           for (const act of actions) {
             const card = node("div", `action-summary-card act-${String(act.status).toLowerCase()}`);
@@ -1706,35 +1755,7 @@
             const rightCluster = node("div", "action-btn-cluster");
             rightCluster.append(node("span", `badge ${getStatusBadgeClass(act.defense_status || act.status)}`, act.defense_status || act.status));
 
-            // Contextual Approval & Verification Buttons
-            if (act.status === "PENDING") {
-              const appBtn = node("button", "btn btn-primary btn-sm", "Approve Action");
-              appBtn.type = "button";
-              appBtn.addEventListener("click", () => approveResponseAction(act.action_id));
-              rightCluster.append(appBtn);
-            } else if (act.status === "VERIFIED") {
-              const reVerBtn = node("button", "btn btn-outline btn-xs", "Re-verify");
-              reVerBtn.type = "button";
-              reVerBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
-              rightCluster.append(reVerBtn);
-            } else if (act.status === "VERIFICATION_FAILED") {
-              const retryBtn = node("button", "btn btn-primary btn-xs", "Retry Verification");
-              retryBtn.type = "button";
-              retryBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
-              rightCluster.append(retryBtn);
-            } else {
-              const verBtn = node("button", "btn btn-outline btn-sm", "Verify Mitigation");
-              verBtn.type = "button";
-              verBtn.title = "Verify containment rule against host nftables";
-              verBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
-              rightCluster.append(verBtn);
-
-              const pendBtn = node("button", "btn btn-secondary btn-xs", "Mark Pending");
-              pendBtn.type = "button";
-              pendBtn.title = "Mark as Verification Pending";
-              pendBtn.addEventListener("click", () => markActionVerificationPending(act.action_id));
-              rightCluster.append(pendBtn);
-            }
+            appendResearchResponseControls(rightCluster, act);
 
             card.append(rightCluster);
             incidentActionsContainer.append(card);
@@ -1825,21 +1846,13 @@
       return;
     }
 
-    const currentInc = currentIncidentData || allIncidents.find(i => String(i.incident_id) === String(selectedIncidentId));
-    const policy = currentInc && currentInc.response_policy;
-    const isAppLayer = policy && !policy.is_supported;
-
-    if (isAppLayer) {
-      if (!confirm(`Apply attack-specific policy ${policy.selected_response} for incident #${selectedIncidentId} (${policy.signature})?\n\nNotice: This attack vector requires application-layer controls (${policy.attack_type}). The action will enter PENDING_IMPLEMENTATION without claiming a firewall block.`)) {
-        return;
-      }
-    } else {
-      const respName = (policy && policy.selected_response) || "BLOCK_IP";
-      const dur = (policy && policy.duration_seconds) || 1800;
-      if (!confirm(`Queue SOAR Containment ${respName} action for target ${ip}?\nDuration: ${dur}s.\nAction will enter PENDING status awaiting explicit analyst approval.`)) {
-        return;
-      }
+    const currentInc = String(currentIncidentData?.incident_id) === String(selectedIncidentId) ? currentIncidentData : null;
+    if (!currentInc?.response_review || currentInc.response_review.passive_only) {
+      showToast("This incident is available for passive investigation.", "info");
+      return;
     }
+    const policy = currentInc && currentInc.response_policy;
+    if (!policy || !confirm("Record a request for research assessment? This does not dispatch a response.")) return;
 
     isSubmittingAction = true;
     try {
@@ -1847,36 +1860,64 @@
         method: "POST",
         body: JSON.stringify({ target_ip: ip, incident_id: selectedIncidentId })
       });
-      if (r.status === "PENDING_IMPLEMENTATION" || r.defense_status === "Untested") {
-        showToast(r.message || `Policy action recorded (PENDING_IMPLEMENTATION)`, "info");
-      } else {
-        showToast(`Containment Action #${r.action_id} queued (PENDING approval)`, "success");
-      }
+      showToast("Response request recorded for review.", "info");
       await fetchIncidents();
       await fetchResponseActions();
       await loadIncidentDetails(selectedIncidentId);
+      showResponseReview(r.research_review);
     } catch (e) {
-      showToast(`Containment request failed: ${e.message}`, "error");
+      showToast("Response request: " + e.message, "error");
     } finally {
       isSubmittingAction = false;
     }
   }
 
-  async function approveResponseAction(actionId) {
-    if (!confirm(`Approve Containment Action #${actionId} for execution?`)) return;
-    try {
-      const r = await api(`/api/soc/response-actions/${actionId}/approve`, { method: "POST" });
-      showToast(`Action #${r.action_id} approved for execution`, "success");
-      refresh();
-      if (selectedIncidentId) loadIncidentDetails(selectedIncidentId);
-    } catch (e) {
-      showToast(`Approval failed: ${e.message}`, "error");
+  function showResponseReview(review) {
+    if (!review || !journeyDialog) return;
+    journeyGeneration++;
+    const overview = document.getElementById("operational-journey-overview");
+    const strip = document.getElementById("operational-stages");
+    const panel = document.getElementById("operational-stage-details");
+    const evidence = (review.evidence_refs || []).map(event_id => ({event_id}));
+    const recommendation = "Continue passive investigation. Establish independent provenance, asset ownership, and applicable approval.";
+    overview.replaceChildren(node("h3", "", review.state.replaceAll("_", " ")),
+      node("p", "", recommendation), node("pre", "", JSON.stringify(review.proposal, null, 2)));
+    if (review.missing_parameters?.length) {
+      overview.append(node("p", "", "Missing proposal parameters: " + review.missing_parameters.join(", ")));
     }
+    for (const explanation of DecisionJourney.reasonSummary(review.gate_reasons)) {
+      overview.append(node("p", "", explanation));
+    }
+    DecisionJourney.renderPipeline(strip, panel, review.assessment, {}, null,
+      {provenance:"OPERATIONAL_RECORD", evidence, proposal:review.proposal,
+        ingestion_receipt_count:review.ingestion_receipt_count, reported_sensors:review.reported_sensors,
+        observation_utc_available:review.observation_utc_available});
+    if (!journeyDialog.open) journeyDialog.showModal();
+    journeyDialog.scrollTop = 0;
   }
 
-  let pendingVerifyActionId = null;
-  let pendingVerifyTargetIp = null;
-  let pendingVerifyEnforcementHost = "CN-Server";
+  function appendResearchResponseControls(container, action) {
+    if (action.research_review) {
+      const review = node("button", "btn btn-outline btn-xs", "View request assessment");
+      review.type = "button";
+      review.onclick = () => showResponseReview(action.research_review);
+      container.append(review);
+    }
+    if (action.status === "PENDING" && action.research_review?.state === "AUTHORIZED_FOR_DRY_RUN") {
+      const approve = node("button", "btn btn-secondary btn-xs", "Record dry-run authorization");
+      approve.type = "button";
+      approve.onclick = async () => {
+        try {
+          const result = await api("/api/soc/response-actions/" + action.action_id + "/approve", {method:"POST"});
+          await refresh();
+          showResponseReview(result.research_review);
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      };
+      container.append(approve);
+    }
+  }
 
   function openVerificationModal(actionId, targetIp, host = "CN-Server") {
     pendingVerifyActionId = actionId;
@@ -2361,13 +2402,7 @@
     const actionsContainer = document.getElementById("actions-temp-controls-container");
     const actionsBadge = document.getElementById("actions-temp-controls-badge");
 
-    const activeList = allResponseActions.filter(a => {
-      if (!a.is_temporary) return false;
-      if (a.is_expired) return false;
-      if (["EXPIRED", "CANCELLED", "FAILED", "VERIFICATION_FAILED", "UNSUPPORTED"].includes(a.status)) return false;
-      if (a.time_remaining_seconds !== null && a.time_remaining_seconds !== undefined && a.time_remaining_seconds <= 0) return false;
-      return true;
-    });
+    const activeList = allResponseActions.filter(action => action.is_active_temporary_control === true);
 
     if (statTempControls) statTempControls.textContent = activeList.length;
     if (dashBadge) dashBadge.textContent = `${activeList.length} Active Control${activeList.length === 1 ? "" : "s"}`;
@@ -2430,13 +2465,6 @@
           actionsRow.style.gap = "6px";
           actionsRow.style.justifyContent = "flex-end";
 
-          if (act.status !== "VERIFIED") {
-            const verBtn = node("button", "btn btn-outline btn-xs", act.is_dry_run ? "Verify (Simulated)" : "Verify");
-            verBtn.type = "button";
-            verBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip));
-            actionsRow.append(verBtn);
-          }
-
           if (act.incident_id) {
             const incBtn = node("button", "btn btn-secondary btn-xs", "View Incident");
             incBtn.type = "button";
@@ -2466,7 +2494,6 @@
     }
 
     allResponseActions.forEach(act => {
-      const isAppLayer = (act.action_type === "APP_REJECT" || act.action_type === "AUTH_THROTTLE" || act.action_type === "LOG_MONITOR" || act.status === "PENDING_IMPLEMENTATION");
       const tr = node("tr");
       tr.append(node("td", "mono-text", `#ACT-${act.action_id}`));
       tr.append(node("td", "mono-text", act.incident_id ? `#INC-${act.incident_id}` : "Global"));
@@ -2508,77 +2535,32 @@
             : (act.timeout_seconds || null);
           pill.textContent = initialSec !== null ? `⏱️ ${formatCountdown(initialSec)} remaining` : "⏱️ Active";
         } else if (!act.is_expired) {
-          pill.textContent = act.timeout_seconds ? `⏱️ ${formatCountdown(act.timeout_seconds)} (Pending)` : "⏱️ Active";
+          pill.textContent = `${formatCountdown(act.timeout_seconds)} requested · timer inactive`;
         } else {
           pill.textContent = "⏱️ Expired";
         }
         tdExpiry.append(pill);
       } else {
-        tdExpiry.append(node("span", "text-xs muted", "Permanent"));
+        tdExpiry.append(node("span", "text-xs muted", "No duration recorded"));
       }
       tr.append(tdExpiry);
 
-      // 7. Verification Evidence
       const tdEv = node("td");
-      if (act.verification_evidence && act.status === "VERIFIED") {
-        const evBtn = node("button", "btn btn-outline btn-xs mono-text", "Proof ✓");
-        evBtn.type = "button";
-        evBtn.title = "View independent firewall verification evidence";
-        evBtn.addEventListener("click", () => {
-          openVerificationModal(act.action_id, act.target_ip, act.enforcement_host);
-          const input = document.getElementById("modal-verify-input");
-          if (input) {
-            try {
-              input.value = JSON.stringify(JSON.parse(act.verification_evidence), null, 2);
-            } catch {
-              input.value = act.verification_evidence;
-            }
-          }
-        });
-        tdEv.append(evBtn);
-      } else if (isAppLayer) {
-        const appWrap = node("div");
-        const appBadge = node("span", "badge badge-amber text-xs", "App Policy (Pending)");
-        appWrap.append(appBadge);
-        const reasonText = act.message || (act.evidence_parsed && (act.evidence_parsed.error || act.evidence_parsed.reason)) || "Application-layer policy pending deployment";
-        const reasonDiv = node("div", "text-xs muted mt-1", String(reasonText).substring(0, 95));
-        reasonDiv.title = reasonText;
-        appWrap.append(reasonDiv);
-        tdEv.append(appWrap);
-      } else if (act.status === "VERIFICATION_FAILED") {
-        const failWrap = node("div");
-        const failBadge = node("span", "badge badge-red text-xs", "Verification Failed");
-        failWrap.append(failBadge);
-        const reasonText = act.failure_reason || (act.evidence_parsed && act.evidence_parsed.error) || act.message || "Rule check failed";
-        const reasonDiv = node("div", "text-xs text-danger mt-1", String(reasonText).substring(0, 90));
-        reasonDiv.title = reasonText;
-        failWrap.append(reasonDiv);
-        tdEv.append(failWrap);
-      } else if (act.verification_evidence) {
-        const evBtn = node("button", "btn btn-outline btn-xs mono-text", "Inspect");
-        evBtn.type = "button";
-        evBtn.addEventListener("click", () => {
-          openVerificationModal(act.action_id, act.target_ip, act.enforcement_host);
-          const input = document.getElementById("modal-verify-input");
-          if (input) {
-            try {
-              input.value = JSON.stringify(JSON.parse(act.verification_evidence), null, 2);
-            } catch {
-              input.value = act.verification_evidence;
-            }
-          }
-        });
-        tdEv.append(evBtn);
+      if (act.verification_evidence) {
+        const details = node("details");
+        details.append(node("summary", "", "Historical evidence"), node("pre", "text-xs", act.verification_evidence));
+        tdEv.append(details);
       } else {
         tdEv.append(node("span", "text-xs muted", "Unverified"));
       }
       tr.append(tdEv);
-
       // 8. Triggered By
       tr.append(node("td", "", act.triggered_by));
 
-      // 9. Executed
-      tr.append(node("td", "mono-text text-xs", act.executed_at ? act.executed_at.replace("T", " ").substring(0, 19) : (act.created_at ? act.created_at.replace("T", " ").substring(0, 19) + " (Created)" : "Pending")));
+      const lifecycleTime = act.executed_at || act.created_at;
+      const lifecycleLabel = act.executed_at ? "Executed" : act.research_review ? "Requested" : "Recorded";
+      tr.append(node("td", "mono-text text-xs", lifecycleTime
+        ? `${lifecycleTime.replace("T", " ").substring(0, 19)} (${lifecycleLabel})` : "Unavailable"));
 
       // 10. Actions
       const tdAct = node("td");
@@ -2586,46 +2568,7 @@
       btnCluster.style.display = "flex";
       btnCluster.style.gap = "4px";
 
-      if (isAppLayer) {
-        const fwBtn = node("button", "btn btn-outline btn-xs", "Block IP (Firewall)");
-        fwBtn.type = "button";
-        fwBtn.title = "Enforce host nftables containment block as defense-in-depth";
-        fwBtn.addEventListener("click", () => {
-          if (confirm(`Enforce host nftables IP containment block for ${act.target_ip}?`)) {
-            api("/api/soc/mitigate/block", {
-              method: "POST",
-              body: JSON.stringify({ target_ip: act.target_ip, incident_id: act.incident_id, timeout_seconds: 1800 })
-            }).then(() => {
-              showToast(`Firewall block action queued for ${act.target_ip}`, "success");
-              refresh();
-            }).catch(e => showToast(`Block request failed: ${e.message}`, "error"));
-          }
-        });
-        btnCluster.append(fwBtn);
-      } else if (act.status === "PENDING") {
-        const appBtn = node("button", "btn btn-primary btn-xs", "Approve");
-        appBtn.type = "button";
-        appBtn.addEventListener("click", () => approveResponseAction(act.action_id));
-        btnCluster.append(appBtn);
-      } else if (act.status === "VERIFIED") {
-        const reBtn = node("button", "btn btn-outline btn-xs", "Re-verify");
-        reBtn.type = "button";
-        reBtn.title = "Re-validate live firewall containment on enforcement host";
-        reBtn.addEventListener("click", () => retryVerifyAction(act.action_id));
-        btnCluster.append(reBtn);
-      } else if (act.status === "VERIFICATION_FAILED") {
-        const retryBtn = node("button", "btn btn-primary btn-xs", "Retry Verify");
-        retryBtn.type = "button";
-        retryBtn.title = "Perform fresh independent verification check";
-        retryBtn.addEventListener("click", () => openVerificationModal(act.action_id, act.target_ip, act.enforcement_host));
-        btnCluster.append(retryBtn);
-      } else {
-        const verBtn = node("button", "btn btn-outline btn-xs", act.is_dry_run ? "Verify (Simulated)" : "Verify nftables");
-        verBtn.type = "button";
-        verBtn.title = "Verify containment rule against host nftables";
-        verBtn.addEventListener("click", () => retryVerifyAction(act.action_id));
-        btnCluster.append(verBtn);
-      }
+      appendResearchResponseControls(btnCluster, act);
       if (act.incident_id) {
         const viewIncBtn = node("button", "btn btn-secondary btn-xs", "Incident");
         viewIncBtn.type = "button";
@@ -2767,6 +2710,7 @@
   }
 
   function resetToken() {
+    if (journeyDialog?.open) journeyDialog.close();
     window.SOC_ANALYST_TOKEN = "";
     contextVersion++;
     if (contextResult) contextResult.replaceChildren();

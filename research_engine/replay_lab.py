@@ -71,6 +71,7 @@ class Replay:
     name: str
     provenance: str
     cases: dict = field(default_factory=dict)
+    journey_cases: dict = field(default_factory=dict)
     rejected: Counter = field(default_factory=Counter)
     cursor: int = 0
     speed: int = 5
@@ -168,13 +169,21 @@ class Replay:
         scope = None if not result else {
             'kind': 'CASE_BUNDLE' if case_key != focus['event_id'] else 'SINGLE_EVENT',
             'id': case_key, 'observation_count': len(evidence)}
+        journey = None
+        if result:
+            journey = {'provenance':self.provenance,
+                       'evidence':[dict((key,item[key]) for key in ('event_id','source_ip','target_ip','sensor_id',
+                           'timestamp','signature','telemetry','verdict','payload_sha256') if key in item) for item in evidence],
+                       'proposal':{'kind':'LOG_MONITOR','targets':[focus['source_ip']]} if self.provenance == 'PUBLIC_DATASET' else None}
+            journey.update(self.journey_cases.get(case_key, {}))
         return {'event': focus, 'assessment': result.to_dict() if result else None, 'investigation': investigation,
-                'assessment_applicability': applicability, 'assessment_scope': scope}
+                'assessment_applicability': applicability, 'assessment_scope': scope, 'journey':journey}
 
 
 class ReplayLab:
     def __init__(self, ardb_root, cicids_root, *, monotonic=time.monotonic):
         self.demo = Path(ardb_root) / 'ardb_presentation.jsonl'
+        self.development = Path(ardb_root) / 'ardb_development.jsonl'
         root = Path(cicids_root).resolve()
         self.public_root = root
         public = sorted(root.glob('TrafficLabelling/*.csv'))[:16]
@@ -185,7 +194,9 @@ class ReplayLab:
 
     def datasets(self):
         return [{'id': 'presentation', 'name': 'ARDB-v1 presentation', 'provenance': 'SYNTHETIC', 'limit': 30,
-                 'available': self.demo.is_file()}] + [
+                 'available': self.demo.is_file()},
+                {'id': 'analyst-journey', 'name': 'ARDB development · shared identity analyst demo',
+                 'provenance': 'SYNTHETIC', 'limit': 10, 'available': self.development.is_file()}] + [
             {'id': key, 'name': path.name, 'provenance': 'PUBLIC_DATASET', 'limit': MAX_RECORDS, 'available': True}
             for key, path in self.public.items()]
 
@@ -216,6 +227,8 @@ class ReplayLab:
         self.reserve()
         if dataset == 'presentation':
             return self.install(self.presentation())
+        if dataset == 'analyst-journey':
+            return self.install(self.analyst_journey())
         path = self.public[dataset].resolve(strict=True)
         if not path.is_relative_to(self.public_root):
             raise ValueError('Configured dataset moved outside the research root')
@@ -232,17 +245,43 @@ class ReplayLab:
             copy = Path(folder) / 'presentation.jsonl'
             copy.write_bytes(raw)
             for index, rows in enumerate(_presentation(copy), start=1):
-                request, context, clock = build_case(rows)
-                result = evaluate_research_pipeline(request, context, reference_time=clock)
-                incident = f'case-{index:02}'
-                for record in rows:
-                    item = record['event']
-                    event = {key: item[key] for key in ('event_id', 'source_ip', 'target_ip', 'timestamp', 'signature')}
-                    replay.rows.append({**event, 'kind': 'SYNTHETIC_SCENARIO_EVENT', 'incident_id': incident,
-                        'source_provenance': 'SYNTHETIC', 'source_ref': event['event_id'], 'severity': 'UNKNOWN',
-                        'observed_value': item['telemetry']})
-                replay.cases[incident] = (len(replay.rows), result, tuple(request.observations), clock)
+                self._append_synthetic_case(replay, rows, f'case-{index:02}')
         return replay
+
+    def analyst_journey(self):
+        with self.development.open('rb') as stream:
+            raw = stream.read(8_000_001)
+        if hashlib.sha256(raw).hexdigest() != 'aefecd960635f7479bc40b6109b1baff82690a9bcf6c66806f9f1b87fee3cad9':
+            raise ValueError('Development dataset failed pinned integrity verification')
+        rows = [parse_json(line) for line in raw.splitlines() if b'ardb-v1-development-0005' in line]
+        replay = Replay([], 'ARDB development · shared identity analyst demo', 'SYNTHETIC')
+        self._append_synthetic_case(replay, rows, 'case-journey')
+        return replay
+
+    @staticmethod
+    def _append_synthetic_case(replay, rows, incident):
+        request, context, clock = build_case(rows)
+        result = evaluate_research_pipeline(request, context, reference_time=clock)
+        projection = {'kind':request.proposal.kind.value, 'targets':request.proposal.targets,
+                      'duration_seconds':request.proposal.duration_seconds, 'enforcement_point':request.proposal.enforcement_point}
+        for record in rows:
+            item = record['event']
+            event = {key: item[key] for key in ('event_id', 'source_ip', 'target_ip', 'timestamp', 'signature')}
+            replay.rows.append({**event, 'kind':'SYNTHETIC_SCENARIO_EVENT','incident_id':incident,
+                'source_provenance':'SYNTHETIC','source_ref':event['event_id'],'severity':'UNKNOWN',
+                'observed_value':item['telemetry']})
+        replay.cases[incident] = (len(replay.rows),result,tuple(request.observations),clock)
+        inventory = context.policy.inventory[0]
+        association = context.attribution.associations[0]
+        replay.journey_cases[incident] = {'proposal':projection,'address_role':association.role.value,
+            'fixture_asset':association.asset_id,'protected':inventory.protected,'dependencies':inventory.dependencies,
+            'freshness_seconds':context.evidence.max_age_seconds,'minimum_sources':context.evidence.min_independent_sensors,
+            'approval_supplied':context.authorization is not None,
+            'simulation_references':[f'{item.observer_id}/{item.observation_id}' for item in (request.simulation_observations or ())]}
+        if incident == 'case-journey':
+            replay.journey_cases[incident].update(
+                {'ownership':'Exclusive ownership unavailable for this shared address.',
+                'illustrative_positive':any(item['verdict']=='MALICIOUS' for item in request.observations)})
 
     @staticmethod
     def flows(path, provenance):

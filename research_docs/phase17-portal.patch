@@ -1,0 +1,72 @@
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -195,7 +195,12 @@ def before_request():
+     form_body = ""
+     if request.method in ("POST", "PUT", "PATCH"):
+         try:
+-            form_body = "&".join(f"{k}={v}" for k, v in request.form.items())
++            if request.is_json:
++                # Inspect bounded UTF-8 text without consuming the route's input stream.
++                if request.content_length and request.content_length <= detector.waf.config.max_content_length:
++                    form_body = request.get_data(cache=True).decode("utf-8", errors="replace")
++            else:
++                form_body = "&".join(f"{k}={v}" for k, v in request.form.items(multi=True))
+         except Exception:
+             pass
+ 
+@@ -205,7 +210,7 @@ def before_request():
+         path=request.path,
+         method=request.method,
+         headers=dict(request.headers),
+-        query_string=request.query_string.decode('utf-8', errors='ignore'),
++        query_string=request.query_string.replace(b"+", b" ").decode("utf-8", errors="replace"),
+         body=form_body,
+         content_length=request.content_length
+     )
+diff --git a/security_agent/waf.py b/security_agent/waf.py
+--- a/security_agent/waf.py
++++ b/security_agent/waf.py
+@@ -688,7 +688,7 @@ class WAFInspector:
+                     "blocked": True,
+                     "status_code": 400,
+                     "rule": "XSS_SCRIPT_DETECTED",
+-                    "signature": "COMMAND_INJECTION",
++                    "signature": "CROSS_SITE_SCRIPTING",
+                     "severity": "HIGH",
+                     "message": f"Cross-Site Scripting (XSS) pattern detected targeting {path}",
+                     "metadata": {"attack_type": "CROSS_SITE_SCRIPTING", "path": path, "pattern": pattern.pattern},
+diff --git a/security_agent/detector.py b/security_agent/detector.py
+--- a/security_agent/detector.py
++++ b/security_agent/detector.py
+@@ -273,8 +273,7 @@ class ServerDetector:
+ 
+         # Sanitize metadata for SOC event to avoid echoing long bodies or secrets
+         sanitized_metadata = dict(detection.get("metadata", {}))
+-        if "body" in sanitized_metadata:
+-            sanitized_metadata["body"] = sanitized_metadata["body"][:150]
++        sanitized_metadata.pop("body", None)
+         sanitized_metadata.setdefault("http_method", method.upper())
+         sanitized_metadata.setdefault("requested_path", path)
+         sanitized_metadata.setdefault("response_status", detection.get("status_code", 403 if detection.get("blocked") else 200))
+diff --git a/tests/test_waf.py b/tests/test_waf.py
+--- a/tests/test_waf.py
++++ b/tests/test_waf.py
+@@ -162,7 +162,7 @@ def test_command_injection_blocked(test_client):
+ 
+ 
+ def test_cross_site_scripting_blocked(test_client):
+-    """Verify XSS attempt is blocked with HTTP 400 and mapped to COMMAND_INJECTION."""
++    """Verify XSS attempt is blocked with HTTP 400 and mapped to CROSS_SITE_SCRIPTING."""
+     with patch('requests.post') as mock_post:
+         mock_post.return_value.status_code = 200
+         mock_post.return_value.json.return_value = {"status": "success"}
+@@ -173,7 +173,7 @@ def test_cross_site_scripting_blocked(test_client):
+ 
+         mock_post.assert_called_once()
+         payload = mock_post.call_args[1]["json"]
+-        assert payload["signature"] == "COMMAND_INJECTION"
++        assert payload["signature"] == "CROSS_SITE_SCRIPTING"
+         assert payload["metadata"]["attack_type"] == "CROSS_SITE_SCRIPTING"
+ 
+ 

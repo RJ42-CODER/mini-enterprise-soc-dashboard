@@ -131,6 +131,31 @@ The baseline passed 250 tests in 0.919 seconds. The new direct E3 regression fai
 
 ## Approved datasets and demonstration plan
 
+### Phase 14 decision journey
+
+- Research Mode can replay the pinned ten-record ARDB development shared-identity case separately from the existing presentation and holdout. Operational alert and incident views use the same explanation renderer with the existing read-only advisory. The shared case is HIGH on evidence reliability, AMBIGUOUS on attribution, DEFER on proportionality, DEFERRED on authorization and PENDING on verification. No engine rules or Phase 11 artifacts changed.
+- Windows isolated validation passed 295 research and 165 operational tests. See the [decision journey guide and poster comparison](research_docs/Phase_14_Decision_Journey.md).
+
+### Phase 15 operational evidence and response safety
+
+- The lab operator reported one failed sign-in, event `EVT-HP-89953EF7` in incident 3, received by the operational SOC as LOW `BRUTE_FORCE_AUTH` / T1110. This was an operator-reported live observation. Phase 15 used isolated storage and did not reopen the operational record.
+- The read-only journey now binds a selected operational record or incident bundle to its SOC ingestion receipts. A receipt establishes agent-request acceptance. E1 still requires independent evidence provenance, and E5 live outcome verification remains UNVERIFIED. The response console distinguishes the signature policy suggestion, passive `LOG_MONITOR` proposal and requirements for a disruptive response.
+- New Portal failures below threshold are recorded as `AUTH_FAILURE`. Adequately reported threshold events retain `BRUTE_FORCE_AUTH`. Isolated single-failure and threshold-supported fixtures returned LOW, UNATTRIBUTABLE, DEFER, DEFERRED and UNVERIFIED across E1–E5 and produced no response actions. The Portal candidate patch was applied only to a temporary source copy and tested with a mocked detector. Phase 11 results are unchanged.
+- Local validation passed 296 research tests and 167 isolated operational tests. Chromium exercised both modes with the synthetic authentication fixture, the ARDB presentation and shared-identity development demo, normal and anomalous CICIDS2017 selections, and the recorded scientific analytics. Guest deployment and live validation remain pending. [Phase 15 findings, limitations and deployment procedure](research_docs/Phase_15_Operational_Evidence.md)
+
+### Phase 16 research-governed response safety
+
+- The lab operator subsequently confirmed Phase 15 deployment, AUTH_FAILURE for one login failure, HIGH BRUTE_FORCE_AUTH / T1110 for three failures within 300 seconds, and LOW → UNATTRIBUTABLE → DEFER → DEFERRED → UNVERIFIED for the passive advisory. The operator reported ACT-10 in PENDING_IMPLEMENTATION being counted as an active control. Phase 16 used isolated storage and did not reopen those live records.
+- Incident previews and response requests now share the exact proposal builder and existing research assessment. A policy request records its bounds and findings without dispatching. Approval rechecks the proposal, incident evidence and current review. The agent queue stays empty and E5 live results remain UNVERIFIED. The active-control count requires a recorded implementation and a current timer. Historical rows, including the reported ACT-10, retain their recorded authorization history.
+- The isolated AUTH_THROTTLE request at the Portal authentication service for 600 seconds had no supplied rate or verified enforcement point. It returned LOW → UNATTRIBUTABLE → DISPROPORTIONATE → DENIED → UNVERIFIED. The historical pending fixture contributed zero active controls. Phase 15 detection behaviour and the Phase 11 datasets and results were preserved.
+- Local validation passed 296 research tests and 171 isolated operational tests. Chromium exercised the denied policy request, historical pending action, both dashboard modes and the existing replays. The Phase 11 reviewer reconciled the frozen results and reproduced all 14 duplicate controls. Guest deployment of Phase 16 remains pending. [Phase 16 findings and operator procedure](research_docs/Phase_16_Governed_Response.md)
+
+### Standalone laboratory demonstration runner
+
+- Five signature-only fixtures reuse the approved SOC ingestion regression catalog. All five produced HTTP 202, a temporary SOC receipt and E1–E5 findings. SQL injection, command injection, path traversal and the XSS compatibility fixture were denied. Directory fuzzing was deferred. All live verification fields remained UNVERIFIED. XSS shares the COMMAND_INJECTION signature in the existing Portal fixture.
+- The full offline research suite passed 302 tests. Tests mocked the benign before/after HTTP probes, input binding and result projection. No lab HTTP probes were executed during this validation. The optional live workflow correlates actual HTTP status samples with an operator-provided single-event SOC response.
+- A source-only audit identified Portal reporting defaults that can imply enforcement or verification in MONITOR mode. Production Portal and SOC files and the Phase 11 experiments were untouched during this runner work. [Usage, competition checklist and source findings](research_docs/Lab_Demonstration_Runner.md)
+
 The immediate competition scope contains exactly two datasets. UNSW-NB15 and ToN_IoT are outside this scope. The Phase 7 audit and smoke results above precede the planned comparative evaluation.
 
 | Dataset | Planned evaluation |
@@ -149,3 +174,8 @@ Report detection performance separately from defensive decision correctness. Pub
 Analyst Investigation and Contextual Intelligence (AICI) supports explainable, provenance-aware SOC investigations and preserves the research title and five-engine architecture. Phase 6 completed the static [capability audit](research_docs/Unified_Research_Pipeline_Design.md#aici-capability-matrix). Phase 7 implemented baseline read-only projections for I1 Alert Explanation, I2 Historical Event Intelligence, I3 Evidence-backed IP Reputation, I4 Incident Timeline and Correlation, I5 Automated Analyst Investigation Report, and I6 Analyst Feedback and Reviewed History. Integration with the application remains pending.
 
 Future AICI outputs must distinguish verified facts, reported claims, inferences, unknowns, and reviewed analyst dispositions. Retain provenance, evidence references, and correction history. Report missing intelligence as `UNKNOWN`. Deduplicate telemetry and account for time-bounded IP ownership. Historical counts and external reputation do not establish current malicious intent, and unverified history must never raise E1 reliability or bypass E1, E2, E3, or future E4 requirements. Private lab IPs must not receive fabricated external intelligence. Any research contribution remains subject to a literature review and experimental validation.
+
+## Phase 17 offline candidate validation (13 December 2026)
+
+Windows Python 3.13.15 via approved host execution because sandbox Python was unavailable. python -m unittest discover -s research_tests -v reported 302 tests OK (7.509 s). python research_tests/run_phase17_candidate.py applied both patches in temporary storage. Node syntax check passed, 7 bridge checks passed, 171 SOC tests OK and 133 Portal tests passed. Initial Portal run had one missing configuration fixture failure, resolved with a disposable synthetic file. Final combined PowerShell output-filter command returned 1 despite all four suite summaries reporting success. Results are from the individual suite summaries. No deployment, operational database, real configuration or live validation. See [Phase 17 candidate notes](research_docs/Phase_17_Live_Detection_Audit.md#phase-17-candidate-update-13-december-2026).
+Verification rerun captured Python exit codes explicitly. Candidate runner exited 0 (7 bridge, 171 SOC, 133 Portal passed). Research discovery exited 0 (302 tests OK in 5.597 s). This resolves the earlier wrapper status discrepancy.

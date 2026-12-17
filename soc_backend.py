@@ -653,14 +653,16 @@ def notify_slack(attacker_ip: str, attack_type: str, mitre_id: str, status: str,
         app.logger.debug("SLACK_WEBHOOK_URL not configured; skipping Slack dispatch")
         return False
 
+    implemented = status in {"CONTAINMENT_ENFORCED", "CONTAINED", "VERIFIED"}
+    headline = "🚨 Host Defense: Autonomous Containment Enforced" if implemented else "Host Defense: Detection Reported"
     payload = {
-        "text": f"🚨 Host Defense: Autonomous Containment Enforced - {attacker_ip}",
+        "text": f"{headline} - {attacker_ip}",
         "blocks": [
             {
                 "type": "header",
                 "text": {
                     "type": "plain_text",
-                    "text": "🚨 Host Defense: Autonomous Containment Enforced",
+                    "text": headline,
                     "emoji": True
                 }
             },
@@ -673,7 +675,7 @@ def notify_slack(attacker_ip: str, attack_type: str, mitre_id: str, status: str,
                     },
                     {
                         "type": "mrkdwn",
-                        "text": "*Mitigation:*\nnftables drop"
+                        "text": "*Mitigation:*\nnftables drop" if implemented else "*Response:*\nAnalyst review"
                     },
                     {
                         "type": "mrkdwn",
@@ -863,6 +865,12 @@ def get_response_policy(signature: Optional[str]) -> Dict[str, Any]:
     cleaned = signature.upper().strip()
     canonical_sig = EVENT_NORMALIZATION.get(cleaned, cleaned)
 
+    if canonical_sig == "AUTH_FAILURE":
+        return dict(SAFE_FALLBACK_POLICY, signature=canonical_sig, technique_id=None,
+                    policy_name="Authentication Failure Review",
+                    selected_response="LOG_MONITOR", trigger_conditions="Authentication failure observation",
+                    description="Review failed authentication and look for a threshold-supported pattern.")
+
     if canonical_sig in RESPONSE_POLICIES:
         return dict(RESPONSE_POLICIES[canonical_sig])
 
@@ -909,7 +917,8 @@ EVENT_NORMALIZATION = {
     "AUTH_BRUTE_FORCE": "BRUTE_FORCE_AUTH",
     "LOGIN_BRUTE_FORCE": "BRUTE_FORCE_AUTH",
     "CREDENTIAL_BRUTE_FORCE": "BRUTE_FORCE_AUTH",
-    "LOGIN_FAILED": "BRUTE_FORCE_AUTH",
+    "LOGIN_FAILED": "AUTH_FAILURE",
+    "AUTH_FAILURE": "AUTH_FAILURE",
     # COMMAND_INJECTION
     "COMMAND_INJECTION": "COMMAND_INJECTION",
     "CMD_INJECTION": "COMMAND_INJECTION",
@@ -1056,6 +1065,27 @@ def parse_time_range(
 
     return None, None, "all"
 
+IMPLEMENTATION_STATES = frozenset({"EXECUTED", "MITIGATION_APPLIED", "VERIFICATION_PENDING", "VERIFIED", "VERIFICATION_FAILED"})
+CONTAINMENT_TYPES = frozenset({"BLOCK_IP", "RATE_LIMIT", "APP_REJECT", "AUTH_THROTTLE"})
+
+
+def simulated_action(action):
+    return action.get("status") == "DRY_RUN" or any(
+        marker in (action.get("message") or "").lower() for marker in ("dry_run", "dry-run", "dry run", "simulat"))
+
+
+def recorded_implementation(action, current_time=None):
+    stamp = action.get("executed_at")
+    if (action.get("status") not in IMPLEMENTATION_STATES or not stamp
+            or simulated_action(action) or action.get("action_type") not in CONTAINMENT_TYPES):
+        return False
+    try:
+        value = datetime.fromisoformat(stamp)
+        return value.tzinfo is not None and value.timestamp() <= (time.time() if current_time is None else current_time)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return False
+
+
 def compute_action_expiry(action: Dict[str, Any], current_time: Optional[float] = None) -> Tuple[bool, Optional[int], Optional[str]]:
     """
     Evaluate if a temporary containment action has passed its timeout duration.
@@ -1072,26 +1102,12 @@ def compute_action_expiry(action: Dict[str, Any], current_time: Optional[float] 
     if timeout <= 0:
         return False, None, None
 
-    status = action.get("status", "")
     executed_at = action.get("executed_at")
-
-    # Actions pending approval have not yet executed; their timer has not started
-    if status in ("PENDING", "APPROVED"):
-        return False, timeout, None
-
-    # For actions in VERIFICATION_PENDING, preserve status until valid verification evidence is supplied
-    if status == "VERIFICATION_PENDING":
-        if not executed_at:
-            return False, timeout, None
-        base_epoch = parse_iso_ts(executed_at)
-        expires_epoch = base_epoch + timeout
-        now_epoch = current_time if current_time is not None else time.time()
-        remaining = max(0, int(expires_epoch - now_epoch))
-        expires_iso = datetime.fromtimestamp(expires_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return False, remaining, expires_iso
-
-    base_ts = executed_at or action.get("created_at") or now()
-    base_epoch = parse_iso_ts(base_ts)
+    if action.get("status") == "EXPIRED":
+        return True, 0, action.get("expires_at")
+    if not recorded_implementation(action, current_time):
+        return False, None, None
+    base_epoch = parse_iso_ts(executed_at)
     expires_epoch = base_epoch + timeout
 
     now_epoch = current_time if current_time is not None else time.time()
@@ -1101,6 +1117,41 @@ def compute_action_expiry(action: Dict[str, Any], current_time: Optional[float] 
     # Format with standard Z for unambiguous JavaScript Date parsing:
     expires_iso = datetime.fromtimestamp(expires_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return is_expired, remaining, expires_iso
+
+
+def response_action_view(row):
+    action = dict(row)
+    clock = time.time()
+    expired, remaining, expiry = compute_action_expiry(action, clock)
+    duration = action.get("timeout_seconds")
+    temporary = type(duration) is int and duration > 0
+    implemented = recorded_implementation(action, clock)
+    status = action["status"]
+    simulated = simulated_action(action)
+    review = stored_response_review(action)
+    historical_verified = status == "VERIFIED" and not expired and implemented
+    label = {
+        "PENDING": {"DENIED": "Denied", "RESEARCH_DEFERRED": "Research Assessment Deferred",
+                    "AUTHORIZED_FOR_DRY_RUN": "Authorized for Dry-run Review"}.get(
+                        review.get("state") if review else None, "Requested"),
+        "APPROVED": "Legacy Approval · Dispatch Disabled",
+        "DRY_RUN": "Authorized for Dry-run" if review else "Historical Dry-run",
+        "PENDING_IMPLEMENTATION": "Pending Implementation",
+        "VERIFICATION_PENDING": "Verification Pending",
+        "VERIFICATION_FAILED": "Verification Failed",
+    }.get(status, "Implemented (reported)" if implemented else "Unverified")
+    if expired:
+        label = "Expired"
+    elif historical_verified:
+        label = "Historical Verification Record"
+    action.pop("research_review_json", None)
+    action.update(is_expired=expired, time_remaining_seconds=remaining, expires_at=expiry,
+                  is_temporary=temporary, is_dry_run=simulated,
+                  is_active_temporary_control=temporary and implemented and not expired and status != "VERIFICATION_FAILED",
+                  historical_verification_record=historical_verified, independently_verified=False,
+                  dispatch_ready=False, research_review=review, defense_status=label,
+                  enforcement_type="SIMULATED" if simulated else "REPORTED" if implemented else "UNVERIFIED")
+    return action
 
 def safe_update_expired_controls(min_interval: float = 2.0, current_time: Optional[float] = None):
     """
@@ -1119,7 +1170,7 @@ def safe_update_expired_controls(min_interval: float = 2.0, current_time: Option
         _last_expiry_check_ts = now_epoch
         with db() as c:
             rows = c.execute("""
-                SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds
+                SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds, message
                 FROM response_actions
                 WHERE timeout_seconds IS NOT NULL AND timeout_seconds > 0
                   AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
@@ -1174,7 +1225,7 @@ def check_and_update_expired_controls(c: Optional[sqlite3.Connection] = None, cu
         return
 
     rows = c.execute("""
-        SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds
+        SELECT action_id, incident_id, target_ip, action_type, status, created_at, executed_at, timeout_seconds, message
         FROM response_actions
         WHERE timeout_seconds IS NOT NULL AND timeout_seconds > 0
           AND status IN ('VERIFIED', 'EXECUTED', 'MITIGATION_APPLIED')
@@ -1490,13 +1541,15 @@ def resolve_incident_defense_status(inc: Dict[str, Any], actions: List[Dict[str,
     sorted_actions = sorted(actions, key=lambda a: int(a["action_id"]), reverse=True)
 
     # 1. Any unexpired VERIFIED action -> Verified
-    verified_acts = [a for a in sorted_actions if a.get("status") == "VERIFIED" and not a.get("is_expired")]
+    verified_acts = [a for a in sorted_actions if a.get("historical_verification_record")]
     if verified_acts:
-        return "Verified", verified_acts[0]
+        return "Historical Verification Record", verified_acts[0]
 
     # 2. Latest action state
     latest = sorted_actions[0]
     st = latest.get("status")
+    if st in ("PENDING", "PENDING_IMPLEMENTATION", "DRY_RUN", "APPROVED"):
+        return latest.get("defense_status", "Requested"), latest
     if latest.get("is_expired") or st == "EXPIRED":
         return "Expired", latest
     if st == "VERIFICATION_FAILED":
@@ -1504,9 +1557,7 @@ def resolve_incident_defense_status(inc: Dict[str, Any], actions: List[Dict[str,
     if st == "VERIFICATION_PENDING":
         return "Verification Pending", latest
     if st in ("EXECUTED", "MITIGATION_APPLIED"):
-        return "Mitigation Applied", latest
-    if st == "APPROVED":
-        return "Verification Pending", latest
+        return latest.get("defense_status", "Unverified"), latest
 
     inc_st = inc.get("status")
     if inc_st in DEFENSE_STATE_NORMALIZATION:
@@ -1630,6 +1681,10 @@ def init_db(db_path=None):
         CREATE INDEX IF NOT EXISTS idx_reports_incident ON reports(incident_id);
         """)
 
+        action_columns = {row[1] for row in c.execute("PRAGMA table_info(response_actions)")}
+        if "research_review_json" not in action_columns:
+            c.execute("ALTER TABLE response_actions ADD COLUMN research_review_json TEXT")
+
         # Safe migration: ensure columns exist on alerts
         cols_alerts = [r[1] for r in c.execute("PRAGMA table_info(alerts)").fetchall()]
         if "incident_id" not in cols_alerts:
@@ -1658,6 +1713,9 @@ def init_db(db_path=None):
             ("measurement_window_seconds", "INTEGER"),
             ("threshold_value", "REAL"),
             ("observed_value", "REAL"),
+            ("reported_sensor", "TEXT"),
+            ("reported_observation_time", "TEXT"),
+            ("reported_signature", "TEXT"),
         ]:
             if col_name not in cols_alerts:
                 c.execute(f"ALTER TABLE alerts ADD COLUMN {col_name} {col_type}")
@@ -1709,6 +1767,7 @@ def init_db(db_path=None):
           error_reason TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_ingest_time ON ingestion_telemetry(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_ingest_event ON ingestion_telemetry(event_id, source_ip, status);
 
         CREATE TABLE IF NOT EXISTS preflight_audits(
           id INTEGER PRIMARY KEY,
@@ -2051,54 +2110,6 @@ def valid_ip(raw):
         raise ValueError("Expected non-special IPv4 address")
     return str(ip)
 
-def enqueue(target, kind, actor, timeout=None, incident_id=None, message=""):
-    target = valid_ip(target)
-    if is_management_ip(target) and kind == "BLOCK_IP":
-        raise ValueError(f"Cannot block target IP '{target}': management connection is protected")
-    valid_kinds = ("BLOCK_IP", "UNBLOCK_IP", "RATE_LIMIT", "APP_REJECT", "AUTH_THROTTLE", "LOG_MONITOR")
-    if kind not in valid_kinds: raise ValueError("Unsupported action")
-    if timeout is not None and not 1 <= int(timeout) <= 604800: raise ValueError("Timeout must be 1 second to 7 days")
-    with db(write=True) as c:
-        cur = c.execute("""INSERT INTO response_actions
-          (incident_id,target_ip,action_type,status,triggered_by,created_at,timeout_seconds,message)
-          VALUES(?,?,?,'PENDING',?,?,?,?)""", (incident_id,target,kind,actor,now(),timeout,message))
-        aid = cur.lastrowid
-
-    # Trigger Slack webhook for response actions inserted into response_actions
-    try:
-        is_high = (kind in ("BLOCK_IP", "RATE_LIMIT"))
-        attack_type = kind
-        mitre_id = "N/A"
-        confidence = "High Confidence"
-        if incident_id:
-            with db() as c:
-                inc = c.execute("SELECT severity, signature, mitre_id FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
-                if inc:
-                    if str(inc["severity"]).lower() in ("high", "critical"):
-                        is_high = True
-                    attack_type = inc["signature"] or kind
-                    mitre_id = inc["mitre_id"] or "N/A"
-                    confidence = f"High Incident Severity ({inc['severity']})"
-        if is_high:
-            send_slack_containment_alert(
-                attacker_ip=target,
-                attack_type=attack_type,
-                mitre_id=mitre_id,
-                status="CONTAINED" if kind == "BLOCK_IP" else f"QUEUED_{kind}",
-                confidence=confidence
-            )
-            notify_slack(
-                attacker_ip=target,
-                attack_type=attack_type,
-                mitre_id=mitre_id,
-                status=f"QUEUED_{kind}",
-                confidence=confidence
-            )
-    except Exception as e:
-        app.logger.warning(f"Error checking Slack webhook trigger on enqueue: {e}")
-
-    return aid
-
 @app.get("/")
 def index():
     client_ip = get_client_ip(request)
@@ -2148,26 +2159,222 @@ def read_operational_snapshot():
         connection.close()
 
 
+def detection_number(*values, integer=False):
+    for value in values:
+        if type(value) not in (int, float, str):
+            continue
+        try:
+            number = float(value)
+        except (ValueError, OverflowError):
+            continue
+        if math.isfinite(number) and 0 <= number <= 2**53 - 1:
+            if not integer:
+                return number
+            if number.is_integer():
+                return int(number)
+    return None
+
+
+def authentication_finding(signature, count, threshold, window, *, single_reported=False):
+    if signature not in ('BRUTE_FORCE_AUTH', 'AUTH_FAILURE'):
+        return None
+    if signature == 'AUTH_FAILURE' or single_reported or count == 1:
+        return 'FAILURE_OBSERVED'
+    if count is not None and threshold is not None and window and count >= threshold >= 2:
+        return 'THRESHOLD_SUPPORTED'
+    return 'PATTERN_UNVERIFIED'
+
+
+def operational_observation(row):
+    item = dict(row)
+    try:
+        metadata = json.loads(item.pop('detection_metadata') or '{}')
+    except (TypeError, ValueError):
+        metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    stored_time = item.pop('timestamp')
+    raw_time = item.pop('reported_observation_time')
+    # The old Portal logger uses a space-separated UTC representation. The SOC
+    # fallback uses an ISO T separator and offset, so a legacy fallback is never
+    # silently treated as observation time.
+    if not raw_time and isinstance(stored_time, str) and re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ', stored_time):
+        raw_time = stored_time
+    timestamp = None
+    if isinstance(raw_time, str) and raw_time:
+        try:
+            observed = datetime.fromisoformat(raw_time)
+            if observed.tzinfo is not None:
+                timestamp = observed.astimezone(timezone.utc).isoformat()
+        except (ValueError, OverflowError):
+            pass
+    target = item['target_ip']
+    try:
+        item['target_ip'] = valid_ip(target) if target else None
+    except (ValueError, TypeError):
+        item['target_ip'] = None
+    auth_event = item['signature'] in ('AUTH_FAILURE', 'BRUTE_FORCE_AUTH')
+    item.update(
+        timestamp=timestamp, reported_timestamp=raw_time, stored_timestamp=stored_time,
+        sensor_id=item.pop('reported_sensor'),
+        reported_signature=item['reported_signature'] or item['signature'],
+        observed_value=detection_number(item['observed_value'], metadata.get('failure_count') if auth_event else None),
+        threshold_value=detection_number(item['threshold_value']),
+        measurement_window_seconds=detection_number(item['measurement_window_seconds'], integer=True),
+        authenticated_ingestion_receipt=bool(item['authenticated_ingestion_receipt']),
+        verdict='UNKNOWN',
+    )
+    item['authentication_finding'] = authentication_finding(
+        item['signature'], item['observed_value'], item['threshold_value'], item['measurement_window_seconds'],
+        single_reported=metadata.get('is_burst') is False,
+    )
+    return item
+
+
+def operational_response_review(event):
+    policy = get_response_policy(event['signature'])
+    auth_finding = event.get('authentication_finding')
+    if auth_finding == 'FAILURE_OBSERVED':
+        recommendation = 'Monitor failed sign-ins. Compare the count and window before investigating a sustained pattern.'
+    elif auth_finding == 'PATTERN_UNVERIFIED':
+        recommendation = 'Obtain the detection count, threshold and observation window before considering an application control.'
+    else:
+        recommendation = 'Review the selected evidence and obtain independent authorization before considering any disruptive proposal.'
+    passive_only = policy['action_type'] == 'LOG_MONITOR' or auth_finding == 'FAILURE_OBSERVED'
+    return {
+        'policy_suggestion': policy['selected_response'],
+        'assessed_action': 'LOG_MONITOR' if passive_only else policy['action_type'],
+        'assessed_target': event.get('source_ip'),
+        'authorization_status': 'PASSIVE_INVESTIGATION' if passive_only else 'EXACT_PROPOSAL_REVIEW_REQUIRED',
+        'dispatch_ready': False,
+        'missing_for_disruptive_action': ('Exact disruptive proposal and scope', 'Trusted attribution and service impact',
+                                         'Verified capability and independent approval'),
+        'recommended_action': recommendation,
+        'passive_only': passive_only,
+    }
+
+
+OPERATIONAL_OBSERVATION_COLUMNS = (
+    "event_id, source_ip, destination_ip AS target_ip, timestamp, signature, incident_id, "
+    "substr(detection_reason, 1, 160) AS detection_reason, detection_method, threshold_value, observed_value, "
+    "measurement_window_seconds, reported_sensor, reported_observation_time, reported_signature, ingested_at, "
+    "substr(metadata_json, 1, 8192) AS detection_metadata, EXISTS (SELECT 1 FROM ingestion_telemetry t "
+    "WHERE t.event_id = alerts.event_id AND t.source_ip = alerts.source_ip AND t.status = 'SUCCESS' "
+    "AND t.error_reason IS NULL) AS authenticated_ingestion_receipt"
+)
+REVIEWED_PROTECTED_IPS = frozenset(("192.168.10.1", "192.168.20.1", "192.168.30.1",
+                                  "192.168.30.10", "192.168.30.20", "192.168.57.20"))
+
+
+def incident_observations(connection, incident_id):
+    return [operational_observation(row) for row in connection.execute(
+        f"SELECT {OPERATIONAL_OBSERVATION_COLUMNS} FROM alerts WHERE incident_id = ? "
+        "AND event_id IS NOT NULL ORDER BY id DESC LIMIT 32", (incident_id,))]
+
+
+def response_proposal(policy, target, *, kind=None, duration=None):
+    action = kind or policy["action_type"]
+    return {
+        "kind": action, "targets": [target],
+        "scope": "single_source_ip_service" if action in ("AUTH_THROTTLE", "APP_REJECT") else "single_source_ip",
+        "policy_scope": policy["scope"] if kind is None else None,
+        "duration_seconds": policy["duration_seconds"] if kind is None else duration,
+        "service": "portal-authentication" if action == "AUTH_THROTTLE" else None,
+        "rate_per_minute": None, "enforcement_point": None,
+        "policy_signature": policy["signature"],
+    }
+
+
+def assess_operational_response(evidence, proposal, clock):
+    from research_engine import (ActionKind, PipelineContext, PipelineRequest, ProposedAction, ProvenanceBinding,
+                                 SourceProvenance, evaluate_research_pipeline, pipeline_evidence_digest)
+
+    context = PipelineContext()
+    if evidence and all(item["authenticated_ingestion_receipt"] for item in evidence):
+        try:
+            digest = pipeline_evidence_digest(evidence)
+        except (TypeError, ValueError, RuntimeError, OverflowError):
+            pass
+        else:
+            context = PipelineContext(provenance=ProvenanceBinding(digest, SourceProvenance.OPERATIONAL_RECORD))
+    try:
+        kind = ActionKind(proposal["kind"])
+    except ValueError:
+        kind = None
+    # Unsupported rollback proposals cannot be interpreted as a supported action.
+    action = ProposedAction(kind, tuple(proposal["targets"]), proposal["duration_seconds"],
+                            proposal["service"], proposal["rate_per_minute"], proposal["enforcement_point"])
+    advisory = evaluate_research_pipeline(PipelineRequest(evidence, action), context, reference_time=clock).to_dict()
+    authorization = advisory["dry_run_authorization"]
+    disruptive = kind is not ActionKind.LOG_MONITOR
+    reasons = []
+    target = proposal["targets"][0]
+    if disruptive and (target in REVIEWED_PROTECTED_IPS or is_management_ip(target)):
+        reasons.append("PROTECTED_OPERATIONAL_TARGET")
+    if kind is None:
+        reasons.append("UNSUPPORTED_RESEARCH_ACTION")
+    if disruptive and evidence and any(item["source_ip"] != target for item in evidence):
+        reasons.append("INCIDENT_TARGET_MISMATCH")
+    if not evidence:
+        reasons.append("INCIDENT_EVIDENCE_REQUIRED")
+    if disruptive and authorization["status"] != "AUTHORIZED_IN_DRY_RUN":
+        reasons.append("RESEARCH_AUTHORIZATION_REQUIRED")
+    missing_parameters = []
+    if disruptive:
+        fields = ["duration_seconds", "enforcement_point"]
+        if kind in (ActionKind.AUTH_THROTTLE, ActionKind.APP_REJECT):
+            fields.append("service")
+        if kind is ActionKind.AUTH_THROTTLE:
+            fields.append("rate_per_minute")
+        missing_parameters = [field for field in fields if proposal[field] is None]
+
+    state = "PASSIVE_INVESTIGATION"
+    if disruptive:
+        if set(reasons) - {"RESEARCH_AUTHORIZATION_REQUIRED", "INCIDENT_EVIDENCE_REQUIRED"}:
+            state = "DENIED"
+        elif authorization["status"] == "DENIED":
+            state = "DENIED"
+        elif (not reasons and advisory["evidence_reliability"]["status"] == "HIGH"
+              and advisory["source_attribution"]["status"] == "CONFIRMED"
+              and advisory["action_proportionality"]["status"] == "PROPORTIONATE"
+              and authorization["mode"] == "DRY_RUN" and authorization["fingerprint"]):
+            state = "AUTHORIZED_FOR_DRY_RUN"
+        else:
+            state = "RESEARCH_DEFERRED"
+    return {"proposal": proposal, "assessment": advisory, "state": state, "gate_reasons": reasons,
+            "missing_parameters": missing_parameters,
+            "evidence_refs": [item["event_id"] for item in evidence],
+            "ingestion_receipt_count": sum(item["authenticated_ingestion_receipt"] for item in evidence),
+            "reported_sensors": sorted({item["sensor_id"] for item in evidence if item["sensor_id"]}),
+            "observation_utc_available": bool(evidence) and all(item["timestamp"] for item in evidence),
+            "dispatch_ready": False, "live_verification": "UNVERIFIED"}
+
+
 @app.get('/api/soc/context/investigation')
 @auth('analyst')
 def operational_investigation():
     """Build a read-only, bounded report from existing operational records."""
-    from research_engine import ActionKind, PipelineContext, PipelineRequest, ProposedAction, evaluate_research_pipeline
     from research_engine.analyst_investigation import InvestigationContext, investigate
 
     ip = request.args.get('source_ip', '')
     focus_id = request.args.get('event_id', '')
-    if len(ip) > 45 or len(focus_id) > 128 or bool(ip) == bool(focus_id):
-        return jsonify(error='Provide one valid source IP or event ID'), 400
+    incident = request.args.get('incident_id', '')
+    if (len(ip) > 45 or len(focus_id) > 128 or sum(map(bool, (ip,focus_id,incident))) != 1
+        or incident and not re.fullmatch(r'[1-9][0-9]{0,17}',incident)):
+        return jsonify(error='Provide one valid source IP, event ID or incident ID'), 400
     if ip:
         try:
             ip = str(ipaddress.ip_address(ip))
         except ValueError:
             return jsonify(error='Invalid source IP'), 400
-    columns = ('event_id, source_ip, destination_ip AS target_ip, timestamp, signature, incident_id, '
-               'substr(detection_reason, 1, 160) AS detection_reason, detection_method, threshold_value, observed_value')
+    columns = OPERATIONAL_OBSERVATION_COLUMNS
     with read_operational_snapshot() as c:
+        incident_evidence = incident_observations(c, incident) if incident else []
+        if incident and not incident_evidence:
+            return jsonify(error='No stored alerts for this incident'),404
         focus = c.execute(f'SELECT {columns} FROM alerts WHERE event_id = ?', (focus_id,)).fetchone() if focus_id else None
+        if incident:
+            focus = incident_evidence[0]
         if focus_id and focus is None:
             return jsonify(error='Alert not found'), 404
         if focus is not None:
@@ -2180,26 +2387,28 @@ def operational_investigation():
                           'WHERE i.source_ip = ? ORDER BY n.note_id DESC LIMIT 30', (ip,)).fetchall()
     if not rows:
         return jsonify(error='No stored alerts for this IP'), 404
-    def normalize(row):
-        item = dict(row)
-        for name in ('threshold_value', 'observed_value'):
-            value = item[name]
-            if type(value) not in (float, int) or not math.isfinite(value):
-                item[name] = None
-        return item
-
-    focus = normalize(focus or rows[0])
+    focus = focus if incident else operational_observation(focus or rows[0])
     if not focus['event_id']:
         return jsonify(error='Stored alert has no evidence identifier'), 422
-    events = [normalize(row) for row in rows[:100] if row['event_id'] and row['event_id'] != focus['event_id']]
+    events = [operational_observation(row) for row in rows[:100] if row['event_id'] and row['event_id'] != focus['event_id']]
     events.append(focus)
     clock = datetime.now(timezone.utc)
     report = investigate(focus['event_id'], events, [dict(item) for item in incidents[:100]], reference_time=clock,
                          context=InvestigationContext(internal_networks=('192.168.10.0/24', '192.168.20.0/24', '192.168.30.0/24')))
-    # Stored operational telemetry carries no independent research provenance or authorization.
-    advisory = evaluate_research_pipeline(PipelineRequest([focus], ProposedAction(ActionKind.LOG_MONITOR, (ip,))),
-                                          PipelineContext(), reference_time=clock)
-    response = jsonify(event=focus, investigation=report, advisory=advisory.to_dict(),
+    evidence = incident_evidence if incident else [focus]
+    response_review = operational_response_review(focus)
+    policy = get_response_policy(focus["signature"])
+    passive = response_proposal(policy, ip, kind="LOG_MONITOR")
+    candidate = passive if response_review["passive_only"] else response_proposal(policy, ip)
+    governed = assess_operational_response(evidence, candidate, clock)
+    response_review["authorization_status"] = governed["state"]
+    response = jsonify(event=focus, investigation=report, advisory=governed["assessment"],
+                   assessment_scope={'kind':'INCIDENT_BUNDLE' if incident else 'SINGLE_EVENT',
+                       'id':incident or focus['event_id'],'observation_count':len(evidence)},
+                   journey={'provenance':'OPERATIONAL_RECORD','evidence':evidence,
+                            'proposal':candidate, 'governed_review':governed,
+                            'response_review':response_review,
+                            'observation_utc_available':all(item['timestamp'] for item in evidence)},
                    advisory_scope='READ_ONLY', history_scope='RECENT_STORED_RECORDS',
                    history_truncated=len(rows) > 100 or len(incidents) > 100,
                    audit_notes=[dict(note) for note in notes])
@@ -2213,7 +2422,8 @@ def health():
         status="ok",
         timestamp=now(),
         soar_mode="DRY-RUN" if dry else "ENFORCEMENT",
-        soar_dry_run=dry
+        soar_dry_run=dry,
+        live_dispatch_enabled=False,
     )
 
 @app.post("/api/events")
@@ -2266,7 +2476,27 @@ def ingest():
             response_status = 404 if "404" in cleaned_sig else None
     except (ValueError, TypeError):
         response_status = None
-    detection_reason = str(d.get("reason") or d.get("detection_reason") or "").strip()[:512]
+    raw_meta = d.get("metadata")
+    detector_meta = raw_meta if isinstance(raw_meta, dict) else {}
+    supplied_reason = d.get("reason") or d.get("detection_reason") or detector_meta.get("detection_reason")
+    detection_reason = supplied_reason.strip()[:512] if isinstance(supplied_reason, str) else ""
+    event_type = d.get("event_type")
+    event_type = event_type.strip().upper() if isinstance(event_type, str) else ""
+    measurement_window = detection_number(d.get("measurement_window_seconds"), d.get("window_seconds"),
+                                          detector_meta.get("measurement_window_seconds"),
+                                          detector_meta.get("window_seconds"), integer=True)
+    threshold_val = detection_number(d.get("threshold_value"), d.get("threshold"),
+                                     detector_meta.get("threshold_value"), detector_meta.get("configured_threshold"),
+                                     detector_meta.get("threshold"))
+    observed_val = detection_number(d.get("observed_value"), d.get("observed"),
+                                    detector_meta.get("observed_value"), detector_meta.get("observed"))
+    if cleaned_sig in ("RATE_ANOMALY", "HTTP_RATE_ANOMALY"):
+        observed_val = detection_number(observed_val, detector_meta.get("request_count"))
+    if cleaned_sig in ("PORT_SCAN", "PORTSCAN", "PORT_SCANNING", "PORT-SCAN"):
+        observed_val = detection_number(observed_val, detector_meta.get("distinct_ports_count"))
+    metadata_method = detector_meta.get("detection_method")
+    if isinstance(metadata_method, str) and not d.get("detection_method"):
+        d["detection_method"] = metadata_method[:64]
 
     # Validate event_id format if provided
     raw_event_id = d.get("event_id")
@@ -2344,7 +2574,8 @@ def ingest():
             )
             if is_attack:
                 sig = "DIR_FUZZ"
-                detection_reason = detection_reason or tracker_reason
+                detection_reason = tracker_reason
+                threshold_val, measurement_window, observed_val = threshold, window, count
                 raw_sev = d.get("severity", "medium")
             else:
                 # Below threshold: acknowledge without attack alert
@@ -2368,7 +2599,22 @@ def ingest():
     else:
         # Check standard registered attack aliases first
         mapped_sig = EVENT_NORMALIZATION.get(cleaned_sig)
-        if mapped_sig and mapped_sig in REGISTRY:
+        if mapped_sig in ("AUTH_FAILURE", "BRUTE_FORCE_AUTH"):
+            count = detection_number(detector_meta.get("failure_count"), observed_val, integer=True)
+            observed_val = count
+            finding = authentication_finding(mapped_sig, count, threshold_val, measurement_window,
+                single_reported=event_type in ("LOGIN_FAILED", "AUTH_FAILURE") or detector_meta.get("is_burst") is False)
+            portal_pattern = event_type == "AUTH_BRUTE_FORCE" or "failure_count" in detector_meta
+            passive_auth = finding == "FAILURE_OBSERVED" or (portal_pattern and finding != "THRESHOLD_SUPPORTED")
+            sig = "AUTH_FAILURE" if passive_auth else "BRUTE_FORCE_AUTH"
+            mitre = None if passive_auth else REGISTRY[sig][0]
+            classification_type = "unknown" if passive_auth else "known_attack"
+            raw_sev = "low" if passive_auth else d.get("severity", "medium")
+            detection_reason = detection_reason or (
+                "Failed authentication observed; a sustained pattern is not established."
+                if passive_auth else "Authentication failure count reached the reported threshold."
+                if finding == "THRESHOLD_SUPPORTED" else "Brute-force signature reported without complete threshold evidence.")
+        elif mapped_sig and mapped_sig in REGISTRY:
             sig = mapped_sig
             mitre = REGISTRY[sig][0]
             classification_type = "known_attack"
@@ -2442,6 +2688,8 @@ def ingest():
 
     if raw_msg:
         msg = str(raw_msg)[:2048]
+    elif sig in ("AUTH_FAILURE", "BRUTE_FORCE_AUTH"):
+        msg = detection_reason
     elif details:
         tech_label = REGISTRY[sig][1] if sig in REGISTRY else sig
         msg = f"{tech_label} probe detected ({'; '.join(details)})"[:2048]
@@ -2449,7 +2697,6 @@ def ingest():
         msg = ""
 
     # Extract rich metadata and destination evidence from Secure Portal
-    raw_meta = d.get("metadata")
     if isinstance(raw_meta, dict):
         metadata_json = json.dumps(raw_meta)
         dst_ip = str(d.get("destination_ip") or raw_meta.get("target_ip") or raw_meta.get("destination_ip") or "")[:64] or None
@@ -2493,26 +2740,8 @@ def ingest():
         model_name = "SOCML-Orchestrator"
         model_version = "1.0.0"
 
-    measurement_window = None
-    if "measurement_window_seconds" in d or "window_seconds" in d:
-        try:
-            measurement_window = int(d.get("measurement_window_seconds") or d.get("window_seconds"))
-        except (ValueError, TypeError):
-            pass
-
-    threshold_val = None
-    if "threshold_value" in d or "threshold" in d:
-        try:
-            threshold_val = float(d.get("threshold_value") or d.get("threshold"))
-        except (ValueError, TypeError):
-            pass
-
-    observed_val = None
-    if "observed_value" in d or "observed" in d:
-        try:
-            observed_val = float(d.get("observed_value") or d.get("observed"))
-        except (ValueError, TypeError):
-            pass
+    sensor = d.get("sensor_id") or d.get("source")
+    sensor = sensor.strip()[:96] if isinstance(sensor, str) and sensor.strip() else None
 
     try:
         with db(write=True) as c:
@@ -2523,8 +2752,9 @@ def ingest():
                metadata_json,destination_ip,destination_port,protocol,
                classification_type,detection_method,confidence,anomaly_score,
                model_name,model_version,status,analyst_disposition,
-               measurement_window_seconds,threshold_value,observed_value)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',NULL,?,?,?)""",
+               measurement_window_seconds,threshold_value,observed_value,
+               reported_sensor,reported_observation_time,reported_signature)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'new',NULL,?,?,?,?,?,?)""",
               (event_id, source, sig, severity, ts, now(), msg, mitre,
                http_method if requested_path else None,
                requested_path if requested_path else None,
@@ -2532,7 +2762,8 @@ def ingest():
                detection_reason if detection_reason else None,
                metadata_json, dst_ip, dst_port, protocol,
                classification_type, detection_method, confidence, anomaly_score,
-               model_name, model_version, measurement_window, threshold_val, observed_val))
+               model_name, model_version, measurement_window, threshold_val, observed_val,
+               sensor, raw_ts[:64] if raw_ts else None, cleaned_sig[:96]))
 
             # 2. Correlate to existing open incident or create new incident
             inc_row = c.execute("""
@@ -2556,7 +2787,9 @@ def ingest():
                 """, (inc_id, now(), f"Correlated alert {event_id} ({severity}, {classification_type}): {msg[:120]}"))
                 app.logger.info(f"Correlated {sig} alert ({event_id}, severity={severity}) from {source} into existing incident #{inc_id}")
             else:
-                if sig in REGISTRY:
+                if sig == "AUTH_FAILURE":
+                    title = f"Authentication failure observed from {source}"
+                elif sig in REGISTRY:
                     tech_name = REGISTRY[sig][1]
                     title = f"{tech_name} detected from {source}"
                 elif classification_type == "suspicious_anomaly":
@@ -2584,14 +2817,7 @@ def ingest():
 
     # Trigger Slack webhook for CANARY_TRIGGERED events
     if cleaned_sig in ("CANARY_TRIGGERED", "CANARY") or sig == "CANARY_TRIGGERED":
-        conf_str = str(d.get("confidence") or "100% (Decoy Verified)")
-        send_slack_containment_alert(
-            attacker_ip=source,
-            attack_type="CANARY_TRIGGERED",
-            mitre_id=mitre or "T1083",
-            status="CONTAINED",
-            confidence=conf_str
-        )
+        conf_str = str(d.get("confidence") or "Unverified")
         notify_slack(
             attacker_ip=source,
             attack_type="CANARY_TRIGGERED",
@@ -2611,308 +2837,6 @@ def ingest():
         confidence=confidence,
         anomaly_score=anomaly_score
     ), 202
-
-@app.get("/api/agent/pending-actions")
-@auth("remediator")
-def pending():
-    with db() as c:
-        rows = c.execute("""SELECT action_id,target_ip,action_type AS type,timeout_seconds,status
-          FROM response_actions WHERE status IN ('APPROVED', 'VERIFICATION_PENDING') ORDER BY action_id LIMIT 10""").fetchall()
-    return jsonify(status="success",actions=[dict(r) for r in rows])
-
-@app.post("/api/agent/action-status")
-@auth("remediator")
-def status():
-    d = request.get_json(silent=True) or {}
-    try:
-        aid = int(d["action_id"])
-    except (KeyError, ValueError, TypeError):
-        return jsonify(error="Valid action_id required"), 400
-
-    state = str(d.get("status", "")).upper().strip()
-    if state == "VERIFIED":
-        return jsonify(error="Agent cannot directly mark action as VERIFIED; actions must be verified via the verification endpoint with authentic proof"), 400
-
-    if state not in ("EXECUTED", "FAILED", "DRY_RUN", "MITIGATION_APPLIED"):
-        return jsonify(error="Invalid status"), 400
-
-    client_ip = get_client_ip(request)
-
-    with db() as c:
-        action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
-        if not action:
-            return jsonify(error="Action not found or not approved"), 404
-
-        act_dict = dict(action)
-
-        # Validate target_ip if provided
-        req_ip = d.get("target_ip")
-        if req_ip and str(req_ip).strip() != act_dict["target_ip"]:
-            log_soc_security_event(
-                "MALFORMED_PAYLOAD", client_ip, request.path, "high",
-                f"Mismatched target IP in agent report: {req_ip} != {act_dict['target_ip']}"
-            )
-            return jsonify(error=f"Target IP mismatch: request target_ip '{req_ip}' does not match action target_ip '{act_dict['target_ip']}'"), 400
-
-        # Validate action_type if provided
-        req_type = d.get("action_type")
-        if req_type and str(req_type).upper().strip() != str(act_dict["action_type"]).upper().strip():
-            return jsonify(error=f"Action type mismatch: request action_type '{req_type}' does not match action action_type '{act_dict['action_type']}'"), 400
-
-        # Validate state transitions
-        current_st = act_dict["status"]
-        if current_st in ("CANCELLED", "EXPIRED"):
-            return jsonify(error=f"Cannot transition action #{aid} from terminal state '{current_st}'"), 409
-
-        if current_st == state:
-            return jsonify(status="acknowledged", idempotent=True)
-
-        if current_st not in ("APPROVED", "VERIFICATION_PENDING"):
-            return jsonify(error="Action not found or not approved"), 404
-
-        # Attach evidence if provided without marking as verified
-        ev_payload = d.get("evidence") or d.get("verification_evidence")
-        ev_json = None
-        if ev_payload is not None:
-            ev_json = json.dumps(ev_payload) if isinstance(ev_payload, dict) else str(ev_payload)
-
-        msg = str(d.get("message", ""))[:500]
-        if ev_json:
-            c.execute("""UPDATE response_actions SET status=?, executed_at=?, message=?, verification_evidence=?
-              WHERE action_id=?""", (state, now(), msg, ev_json, aid))
-        else:
-            c.execute("""UPDATE response_actions SET status=?, executed_at=?, message=?
-              WHERE action_id=?""", (state, now(), msg, aid))
-
-        inc_id = act_dict.get("incident_id")
-        if inc_id:
-            if state in ("EXECUTED", "MITIGATION_APPLIED"):
-                def_st = "Mitigation Applied"
-            elif state == "FAILED":
-                def_st = "Verification Failed"
-            else:
-                def_st = "Detected"
-            c.execute("UPDATE incidents SET defense_status=?, updated_at=? WHERE incident_id=?", (def_st, now(), inc_id))
-            c.execute("""
-                INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                VALUES (?, 'SYSTEM', ?, ?, 'CONTAINMENT_REQUEST')
-            """, (inc_id, now(), f"Agent reported action #{aid} status as {state}. Message: {msg[:120]}"))
-
-        # Trigger Slack webhook when action is executed by agent
-        if state in ("EXECUTED", "MITIGATION_APPLIED", "CONTAINED"):
-            try:
-                target_ip = act_dict.get("target_ip")
-                act_type = act_dict.get("action_type")
-                mitre_id = "N/A"
-                sig = act_type
-                if inc_id:
-                    inc = c.execute("SELECT signature, mitre_id FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
-                    if inc:
-                        sig = inc["signature"] or act_type
-                        mitre_id = inc["mitre_id"] or "N/A"
-                send_slack_containment_alert(
-                    attacker_ip=target_ip,
-                    attack_type=sig,
-                    mitre_id=mitre_id,
-                    status="CONTAINED",
-                    confidence="Verified Executed by Agent"
-                )
-                notify_slack(
-                    attacker_ip=target_ip,
-                    attack_type=sig,
-                    mitre_id=mitre_id,
-                    status=f"EXECUTED_{state}",
-                    confidence="Verified Executed by Agent"
-                )
-            except Exception as e:
-                app.logger.warning(f"Error triggering Slack webhook on agent status: {e}")
-
-    return jsonify(status="acknowledged")
-
-@app.post("/api/agent/response-actions/<int:aid>/evidence")
-@auth("remediator")
-def submit_agent_verification_evidence(aid):
-    """Allow remediator agent to submit authentic host firewall verification evidence."""
-    d = request.get_json(silent=True) or {}
-    client_ip = get_client_ip(request)
-
-    with db() as c:
-        action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
-        if not action:
-            return jsonify(error="Action not found"), 404
-
-        act_dict = dict(action)
-        if d.get("target_ip") and str(d["target_ip"]).strip() != act_dict["target_ip"]:
-            log_soc_security_event(
-                "MALFORMED_PAYLOAD", client_ip, request.path, "high",
-                f"Mismatched target IP in agent evidence submission: {d.get('target_ip')} != {act_dict['target_ip']}"
-            )
-            return jsonify(error="Target IP mismatch: evidence target_ip does not match action target_ip"), 400
-
-        if d.get("action_type") and str(d["action_type"]).upper().strip() != str(act_dict["action_type"]).upper().strip():
-            return jsonify(error="Action type mismatch: evidence action_type does not match action action_type"), 400
-
-        ev_json = json.dumps(d) if isinstance(d, dict) else str(d)
-        c.execute("UPDATE response_actions SET verification_evidence=? WHERE action_id=?", (ev_json, aid))
-
-        inc_id = act_dict.get("incident_id")
-        if inc_id:
-            c.execute("""
-                INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                VALUES (?, 'SYSTEM', ?, ?, 'CONTAINMENT_REQUEST')
-            """, (inc_id, now(), f"Remediator submitted host verification evidence for action #{aid}."))
-
-    return jsonify(status="accepted", action_id=aid)
-
-@app.post("/api/soc/mitigate/block")
-@auth("analyst")
-def block():
-    d = request.get_json(silent=True) or {}
-    inc_id = d.get("incident_id")
-    target_ip = d.get("target_ip")
-    if not target_ip:
-        return jsonify(error="Field 'target_ip' is required"), 400
-
-    # Determine signature from incident if available, or direct field
-    sig = d.get("signature")
-    if inc_id and not sig:
-        with db() as c:
-            row = c.execute("SELECT signature, source_ip FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
-            if row:
-                sig = row["signature"]
-                if not target_ip:
-                    target_ip = row["source_ip"]
-
-    policy = get_response_policy(sig) if sig else None
-
-    # If apply_policy is explicitly requested and policy is not supported
-    if d.get("apply_policy") and policy and not policy["is_supported"]:
-        reason = policy.get("pending_reason") or f"Application instrumentation for {policy['signature']} pending deployment"
-        timeout_val = policy.get("duration_seconds")
-        try:
-            target_clean = valid_ip(target_ip)
-        except Exception as e:
-            return jsonify(error=str(e)), 400
-
-        with db() as c:
-            cur = c.execute("""
-                INSERT INTO response_actions
-                (incident_id, target_ip, action_type, status, triggered_by, created_at, timeout_seconds, message)
-                VALUES (?, ?, ?, 'PENDING_IMPLEMENTATION', 'SOC_ANALYST', ?, ?, ?)
-            """, (inc_id, target_clean, policy["action_type"], now(), timeout_val, reason))
-            aid = cur.lastrowid
-
-            if inc_id:
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Response policy evaluated for {policy['signature']}: {policy['selected_response']}. Action #{aid} marked PENDING_IMPLEMENTATION ({reason})."))
-
-        return jsonify(
-            status="PENDING_IMPLEMENTATION",
-            action_id=aid,
-            incident_id=inc_id,
-            supported=False,
-            policy=policy,
-            message=reason
-        ), 200
-
-    # For supported network policies, use timeout from policy if not given
-    timeout_sec = d.get("timeout_seconds")
-    if timeout_sec is None and policy and policy.get("duration_seconds"):
-        timeout_sec = policy["duration_seconds"]
-
-    try:
-        aid = enqueue(target_ip, "BLOCK_IP", "SOC_ANALYST", timeout_sec, inc_id, policy["policy_name"] if policy else "")
-    except (KeyError, ValueError, TypeError) as e:
-        return jsonify(error=str(e)), 400
-
-    if inc_id:
-        try:
-            with db() as c:
-                c.execute("""
-                    UPDATE incidents SET status = 'CONTAINMENT_PENDING_APPROVAL', updated_at = ?
-                    WHERE incident_id = ?
-                """, (now(), inc_id))
-                policy_note = f" (Policy: {policy['selected_response']})" if policy else ""
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Containment BLOCK_IP action #{aid} queued for target {target_ip}{policy_note}. Status: PENDING_APPROVAL"))
-        except Exception:
-            pass
-
-    return jsonify(status="PENDING_APPROVAL", action_id=aid, incident_id=inc_id, policy=policy), 202
-
-@app.post("/api/soc/mitigate/apply-policy")
-@auth("analyst")
-def apply_policy_action():
-    d = request.get_json(silent=True) or {}
-    inc_id = d.get("incident_id")
-    target_ip = d.get("target_ip")
-    sig = d.get("signature")
-
-    if inc_id and not (target_ip and sig):
-        with db() as c:
-            row = c.execute("SELECT signature, source_ip FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
-            if row:
-                sig = sig or row["signature"]
-                target_ip = target_ip or row["source_ip"]
-
-    if not target_ip:
-        return jsonify(error="Field 'target_ip' is required"), 400
-
-    policy = get_response_policy(sig)
-
-    if not policy["is_supported"]:
-        reason = policy.get("pending_reason") or f"Application instrumentation for {policy['signature']} pending deployment"
-        timeout_val = policy.get("duration_seconds")
-        try:
-            target_clean = valid_ip(target_ip)
-        except Exception as e:
-            return jsonify(error=str(e)), 400
-
-        with db() as c:
-            cur = c.execute("""
-                INSERT INTO response_actions
-                (incident_id, target_ip, action_type, status, triggered_by, created_at, timeout_seconds, message)
-                VALUES (?, ?, ?, 'PENDING_IMPLEMENTATION', 'SOC_ANALYST', ?, ?, ?)
-            """, (inc_id, target_clean, policy["action_type"], now(), timeout_val, reason))
-            aid = cur.lastrowid
-
-            if inc_id:
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Policy {policy['policy_name']} evaluated: {policy['selected_response']}. Action #{aid} marked PENDING_IMPLEMENTATION ({reason})."))
-
-        return jsonify(
-            status="PENDING_IMPLEMENTATION",
-            action_id=aid,
-            incident_id=inc_id,
-            supported=False,
-            policy=policy,
-            message=reason
-        ), 200
-
-    timeout_sec = d.get("timeout_seconds") or policy.get("duration_seconds")
-    try:
-        aid = enqueue(target_ip, policy.get("action_type", "BLOCK_IP"), "SOC_ANALYST", timeout_sec, inc_id, policy["policy_name"])
-    except (KeyError, ValueError, TypeError) as e:
-        return jsonify(error=str(e)), 400
-
-    if inc_id:
-        try:
-            with db() as c:
-                c.execute("UPDATE incidents SET status = 'CONTAINMENT_PENDING_APPROVAL', updated_at = ? WHERE incident_id = ?", (now(), inc_id))
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Containment action #{aid} ({policy['selected_response']}) queued for target {target_ip}. Status: PENDING_APPROVAL"))
-        except Exception:
-            pass
-
-    return jsonify(status="PENDING_APPROVAL", action_id=aid, incident_id=inc_id, supported=True, policy=policy), 202
 
 @app.get("/api/soc/response-policies")
 @auth("analyst")
@@ -2938,163 +2862,172 @@ def get_signature_response_policy(signature):
         soar_dry_run=is_soar_dry_run()
     )
 
+def create_response_request(request_kind):
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="A JSON object is required"), 400
+    incident_id = body.get("incident_id")
+    if incident_id is not None and (type(incident_id) not in (int, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,17}", str(incident_id))):
+        return jsonify(error="Invalid incident ID"), 400
+    with db(write=True) as connection:
+        incident = None
+        if incident_id is not None:
+            incident = connection.execute(
+                "SELECT incident_id, signature, source_ip FROM incidents WHERE incident_id=?",
+                (incident_id,)).fetchone()
+            if not incident:
+                return jsonify(error="Incident not found"), 404
+            incident_id = incident["incident_id"]
+        try:
+            target = valid_ip(body.get("target_ip", incident["source_ip"] if incident else None))
+        except (ValueError, TypeError) as exc:
+            return jsonify(error=str(exc)), 400
+        policy = get_response_policy(incident["signature"] if incident else body.get("signature"))
+        evidence = incident_observations(connection, incident_id) if incident else []
+        if policy["signature"] == "AUTH_FAILURE" or (
+                evidence and evidence[0]["authentication_finding"] == "FAILURE_OBSERVED"):
+            return jsonify(status="PASSIVE_REVIEW_ONLY", policy=policy,
+                           error="Review the authentication observation without requesting containment."), 409
+        kind = request_kind
+        if kind == "POLICY" or (kind == "BLOCK_IP" and body.get("apply_policy") is True):
+            if not incident:
+                return jsonify(error="An incident is required to select its response policy"), 400
+            kind = None
+        timeout = body.get("timeout_seconds", policy["duration_seconds"] if kind == "BLOCK_IP" else None)
+        if timeout is not None and (type(timeout) is not int or not 1 <= timeout <= 604800):
+            return jsonify(error="Timeout must be an integer from 1 second to 7 days"), 400
+        if ((kind != "BLOCK_IP" and "timeout_seconds" in body)
+                or any(key in body for key in ("action_type", "scope", "service", "rate_per_minute", "enforcement_point"))):
+            return jsonify(error="Proposal parameters must come from its response route and trusted policy"), 400
+        proposal = response_proposal(policy, target, kind=kind, duration=timeout)
+        if proposal["kind"] == "LOG_MONITOR":
+            return jsonify(status="PASSIVE_REVIEW_ONLY", policy=policy, error="This policy calls for passive review."), 409
+        clock = datetime.now(timezone.utc)
+        review = assess_operational_response(evidence, proposal, clock)
+        review["request_route"] = "POLICY" if kind is None else kind
+        cursor = connection.execute(
+            """INSERT INTO response_actions
+               (incident_id,target_ip,action_type,status,triggered_by,created_at,timeout_seconds,message,research_review_json)
+               VALUES (?,?,?,'PENDING','SOC_ANALYST',?,?,?,?)""",
+            (incident_id, target, proposal["kind"], clock.isoformat(), proposal["duration_seconds"],
+             "Analyst request recorded for assessment. Live dispatch is disabled.", json.dumps(review)))
+        aid = cursor.lastrowid
+        if incident_id:
+            connection.execute(
+                """INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
+                   VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')""",
+                (incident_id, clock.isoformat(), f"Response #{aid} requested: {proposal['kind']} for {target}. {review['state']}."))
+    return jsonify(status=review["state"], request_status="REQUESTED", action_id=aid, incident_id=incident_id,
+                   policy=policy, research_review=review), 202
+
+
+@app.post("/api/soc/mitigate/block")
+@auth("analyst")
+def block():
+    return create_response_request("BLOCK_IP")
+
+
+@app.post("/api/soc/mitigate/apply-policy")
+@auth("analyst")
+def apply_policy_action():
+    return create_response_request("POLICY")
+
+
 @app.post("/api/soc/mitigate/unblock")
 @auth("analyst")
 def unblock():
-    d = request.get_json(silent=True) or {}
-    inc_id = d.get("incident_id")
+    return create_response_request("UNBLOCK_IP")
+
+
+def stored_response_review(action):
     try:
-        aid = enqueue(d["target_ip"], "UNBLOCK_IP", "SOC_ANALYST", None, inc_id)
-    except (KeyError, ValueError, TypeError) as e:
-        return jsonify(error=str(e)), 400
+        value = json.loads(action.get("research_review_json") or "null")
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
-    if inc_id:
-        try:
-            with db() as c:
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Rollback UNBLOCK_IP action #{aid} queued for target {d['target_ip']}. Status: PENDING_APPROVAL"))
-        except Exception:
-            pass
-
-    return jsonify(status="PENDING_APPROVAL", action_id=aid, incident_id=inc_id), 202
 
 @app.post("/api/soc/response-actions/<int:aid>/approve")
 @auth("analyst")
 def approve(aid):
-    with db() as c:
-        action = c.execute("SELECT * FROM response_actions WHERE action_id=? AND status='PENDING'", (aid,)).fetchone()
-        if not action:
-            return jsonify(error="Not pending or not found"), 404
-        c.execute("UPDATE response_actions SET status='APPROVED' WHERE action_id=?", (aid,))
-        inc_id = action["incident_id"]
-        if inc_id:
-            c.execute("""
-                INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-            """, (inc_id, now(), f"Containment action #{aid} ({action['action_type']}) approved by analyst. Status: APPROVED"))
-    return jsonify(status="APPROVED", action_id=aid)
+    with db(write=True) as connection:
+        row = connection.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
+        if row is None:
+            return jsonify(error="Response request not found"), 404
+        current = dict(row)
+        stored = stored_response_review(current)
+        if current["status"] != "PENDING" or not stored:
+            return jsonify(error="No eligible research-bound request", reason="BOUND_REQUEST_REQUIRED"), 409
+        clock = datetime.now(timezone.utc)
+        try:
+            age = (clock - datetime.fromisoformat(current["created_at"])).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            age = -1
+        if not 0 <= age < 30:
+            return jsonify(error="Review expired. Submit a fresh request to reassess.", reason="REVIEW_STALE"), 409
+        incident = connection.execute("SELECT signature, source_ip FROM incidents WHERE incident_id=?",
+                                      (current["incident_id"],)).fetchone()
+        if not incident or incident["source_ip"] != current["target_ip"]:
+            return jsonify(error="Incident scope is missing or changed", reason="INCIDENT_TARGET_MISMATCH"), 409
+        route = stored.get("request_route")
+        if route not in ("POLICY", "BLOCK_IP", "UNBLOCK_IP"):
+            return jsonify(error="Proposal binding is missing", reason="PROPOSAL_MISMATCH"), 409
+        policy = get_response_policy(incident["signature"])
+        proposal = response_proposal(policy, current["target_ip"], kind=None if route == "POLICY" else route,
+                                     duration=current["timeout_seconds"])
+        if (proposal != stored.get("proposal") or proposal["kind"] != current["action_type"]
+                or proposal["duration_seconds"] != current["timeout_seconds"]):
+            return jsonify(error="The stored proposal changed", reason="PROPOSAL_MISMATCH"), 409
+        fresh = assess_operational_response(incident_observations(connection, current["incident_id"]), proposal, clock)
+        saved = stored.get("assessment", {})
+        if not isinstance(saved, dict) or any(fresh["assessment"][field] != saved.get(field) for field in
+                ("evidence_input_sha256", "policy_sha256", "upstream_context_sha256", "authorization_context_sha256")):
+            return jsonify(error="Evidence or trusted context changed. Submit a fresh request.",
+                           reason="ASSESSMENT_BINDING_CHANGED", research_review=fresh), 409
+        if fresh["state"] != "AUTHORIZED_FOR_DRY_RUN" or stored.get("state") != "AUTHORIZED_FOR_DRY_RUN":
+            return jsonify(error="Research prerequisites do not authorize this response.", status=fresh["state"],
+                           research_review=fresh), 409
+        # A successful dry-run assessment records a local result. Nothing enters an agent queue.
+        fresh["request_route"] = route
+        connection.execute("UPDATE response_actions SET status='DRY_RUN', research_review_json=? WHERE action_id=?",
+                           (json.dumps(fresh), aid))
+        connection.execute(
+            """INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
+               VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')""",
+            (current["incident_id"], clock.isoformat(), f"Response #{aid} authorized for dry-run review only."))
+    return jsonify(status="AUTHORIZED_FOR_DRY_RUN", action_id=aid, research_review=fresh)
+
+
+@app.get("/api/agent/pending-actions")
+@auth("remediator")
+def pending():
+    return jsonify(status="success", actions=[], dispatch_enabled=False)
+
+
+@app.post("/api/agent/action-status")
+@auth("remediator")
+def status():
+    return jsonify(error="Live response execution reporting is disabled", reason="LIVE_DISPATCH_DISABLED"), 409
+
+
+@app.post("/api/agent/response-actions/<int:aid>/evidence")
+@auth("remediator")
+def disabled_agent_verification(aid):
+    return unavailable_live_verification()
+
 
 @app.post("/api/soc/response-actions/<int:aid>/pending-verification")
-@auth("analyst")
-def mark_pending_verification(aid):
-    with db() as c:
-        action = c.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone()
-        if not action:
-            return jsonify(error="Action not found"), 404
-        if action["status"] not in ("EXECUTED", "MITIGATION_APPLIED", "APPROVED", "VERIFICATION_FAILED"):
-            return jsonify(error="Action must be in EXECUTED, MITIGATION_APPLIED, APPROVED, or VERIFICATION_FAILED status to request verification"), 400
-        c.execute("UPDATE response_actions SET status='VERIFICATION_PENDING' WHERE action_id=?", (aid,))
-        inc_id = action["incident_id"]
-        if inc_id:
-            c.execute("UPDATE incidents SET defense_status='Verification Pending', updated_at=? WHERE incident_id=?", (now(), inc_id))
-    return jsonify(status="VERIFICATION_PENDING", action_id=aid)
-
 @app.post("/api/soc/response-actions/<int:aid>/verify")
 @auth("analyst")
-def verify_action(aid):
-    d = request.get_json(silent=True) or {}
-    with db() as c:
-        check_and_update_expired_controls(c)
-        action = c.execute(
-            "SELECT * FROM response_actions WHERE action_id=?", (aid,)
-        ).fetchone()
-        if not action:
-            return jsonify(error="Action not found"), 404
+def disabled_analyst_verification(aid):
+    return unavailable_live_verification()
 
-        act_dict = dict(action)
-        if act_dict.get("status") == "PENDING_IMPLEMENTATION" or str(act_dict.get("action_type")).upper() not in ("BLOCK_IP", "UNBLOCK_IP"):
-            reason = act_dict.get("message") or f"Action #{aid} ({act_dict.get('action_type')}) is an application-layer policy pending deployment; host nftables verification is not applicable."
-            return jsonify(
-                status="PENDING_IMPLEMENTATION",
-                action_id=aid,
-                verified=False,
-                error=reason,
-                message=reason
-            ), 400
 
-        is_valid, reason, structured_ev = validate_verification_evidence(act_dict, d)
+def unavailable_live_verification():
+    return jsonify(error="Independent live verification is unavailable", status="UNVERIFIED",
+                   verified=False, reason="LIVE_OUTCOME_UNVERIFIED"), 409
 
-        if not is_valid:
-            ev_json = json.dumps(structured_ev) if structured_ev else json.dumps({"error": reason})
-            c.execute("""
-                UPDATE response_actions
-                SET status = 'VERIFICATION_FAILED', verification_evidence = ?
-                WHERE action_id = ?
-            """, (ev_json, aid))
-            inc_id = act_dict.get("incident_id")
-            if inc_id:
-                c.execute("""
-                    UPDATE incidents
-                    SET defense_status = 'Verification Failed', updated_at = ?
-                    WHERE incident_id = ?
-                """, (now(), inc_id))
-                c.execute("""
-                    INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                    VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-                """, (inc_id, now(), f"Containment verification FAILED for action #{aid} on target {act_dict['target_ip']}. Reason: {reason}"))
-            return jsonify(
-                status="VERIFICATION_FAILED",
-                action_id=aid,
-                verified=False,
-                error=reason,
-                message=reason
-            ), 200
-
-        ev_json = json.dumps(structured_ev)
-        c.execute("""
-            UPDATE response_actions
-            SET status = 'VERIFIED', verification_evidence = ?, verified_at = ?, message = ?
-            WHERE action_id = ?
-        """, (ev_json, now(), reason[:500], aid))
-        inc_id = act_dict.get("incident_id")
-        if inc_id:
-            c.execute("""
-                UPDATE incidents
-                SET status = 'CONTAINED', defense_status = 'Verified', verification_evidence = ?, updated_at = ?
-                WHERE incident_id = ?
-            """, (ev_json, now(), inc_id))
-            c.execute("""
-                INSERT INTO incident_notes (incident_id, author, created_at, note_text, note_type)
-                VALUES (?, 'SOC_ANALYST', ?, ?, 'CONTAINMENT_REQUEST')
-            """, (inc_id, now(), f"Containment action #{aid} verified against host nftables. Status: VERIFIED. Evidence: {reason[:120]}"))
-
-    # Trigger Slack webhook when action is verified executed
-    try:
-        target_ip = act_dict.get("target_ip")
-        act_type = act_dict.get("action_type")
-        mitre_id = "N/A"
-        sig = act_type
-        if inc_id:
-            with db() as c_read:
-                inc = c_read.execute("SELECT signature, mitre_id FROM incidents WHERE incident_id = ?", (inc_id,)).fetchone()
-                if inc:
-                    sig = inc["signature"] or act_type
-                    mitre_id = inc["mitre_id"] or "N/A"
-        send_slack_containment_alert(
-            attacker_ip=target_ip,
-            attack_type=sig,
-            mitre_id=mitre_id,
-            status="CONTAINED",
-            confidence="100% Host nftables Verified"
-        )
-        notify_slack(
-            attacker_ip=target_ip,
-            attack_type=sig,
-            mitre_id=mitre_id,
-            status="VERIFIED",
-            confidence="100% Host nftables Verified"
-        )
-    except Exception as e:
-        app.logger.warning(f"Error triggering Slack webhook on action verify: {e}")
-
-    return jsonify(
-        status="VERIFIED",
-        action_id=aid,
-        verified=True,
-        evidence=structured_ev
-    ), 200
 
 @app.get("/api/soc/response-actions")
 @auth("analyst")
@@ -3148,38 +3081,11 @@ def list_response_actions():
         verified_count = 0
 
         for r in rows:
-            act = dict(r)
-            is_expired, remaining, expires_iso = compute_action_expiry(act)
-            act["is_expired"] = is_expired
-            act["time_remaining_seconds"] = remaining
-            act["expires_at"] = expires_iso
-            act["is_temporary"] = bool(act.get("timeout_seconds") and int(act["timeout_seconds"]) > 0)
-
-            st = act.get("status", "")
-            is_dry = (st == "DRY_RUN" or any(k in (act.get("message") or "").lower() for k in ("dry_run", "dry-run", "dry run", "simulat")))
-            act["is_dry_run"] = is_dry
-            act["enforcement_type"] = "SIMULATED" if is_dry else "REAL"
-
-            if is_expired or st == "EXPIRED":
-                act["defense_status"] = "Expired"
-                expired_count += 1
-            elif st == "VERIFIED":
-                act["defense_status"] = "Verified"
-                verified_count += 1
-                if act["is_temporary"]:
-                    active_temp_count += 1
-            elif st == "PENDING_IMPLEMENTATION" or str(act.get("action_type")).upper() in ("APP_REJECT", "AUTH_THROTTLE", "LOG_MONITOR"):
-                act["defense_status"] = "Pending Implementation"
-            elif st == "VERIFICATION_FAILED":
-                act["defense_status"] = "Verification Failed"
-            elif st == "VERIFICATION_PENDING":
-                act["defense_status"] = "Verification Pending"
-            elif st in ("EXECUTED", "MITIGATION_APPLIED"):
-                act["defense_status"] = "Mitigation Applied"
-            elif st in ("PENDING", "APPROVED"):
-                act["defense_status"] = "Verification Pending"
-            else:
-                act["defense_status"] = "Detected"
+            act = response_action_view(r)
+            st = act["status"]
+            expired_count += act["is_expired"]
+            active_temp_count += act["is_active_temporary_control"]
+            verified_count += act["historical_verification_record"]
 
             if act.get("verification_evidence"):
                 try:
@@ -3190,7 +3096,7 @@ def list_response_actions():
                 act["evidence_parsed"] = None
 
             ev_p = act["evidence_parsed"] if isinstance(act.get("evidence_parsed"), dict) else {}
-            act["enforcement_host"] = ev_p.get("enforcement_host") or os.getenv("ENFORCEMENT_HOST", "CN-Server")
+            act["enforcement_host"] = ev_p.get("enforcement_host")
             if st == "VERIFICATION_FAILED":
                 act["failure_reason"] = ev_p.get("error") or ev_p.get("reason") or act.get("message") or "Verification failed against host nftables"
             else:
@@ -3208,6 +3114,7 @@ def list_response_actions():
         active_temporary_controls_count=active_temp_count,
         expired_controls_count=expired_count,
         verified_count=verified_count,
+        independently_verified_count=0,
         soar_mode=get_soar_mode(),
         soar_dry_run=is_soar_dry_run()
     )
@@ -3223,32 +3130,9 @@ def list_temporary_controls():
             ORDER BY action_id DESC
         """).fetchall()
 
-        active = []
-        expired = []
-        for r in rows:
-            act = dict(r)
-            is_expired, remaining, expires_iso = compute_action_expiry(act)
-            act["is_expired"] = is_expired
-            act["time_remaining_seconds"] = remaining
-            act["expires_at"] = expires_iso
-            act["is_temporary"] = True
-            is_dry = (act.get("status") == "DRY_RUN" or any(k in (act.get("message") or "").lower() for k in ("dry_run", "dry-run", "dry run", "simulat")))
-            act["is_dry_run"] = is_dry
-            act["enforcement_type"] = "SIMULATED" if is_dry else "REAL"
-            if is_expired or act.get("status") == "EXPIRED":
-                act["defense_status"] = "Expired"
-                expired.append(act)
-            else:
-                st = act.get("status", "")
-                if st == "VERIFIED":
-                    act["defense_status"] = "Verified"
-                elif st == "VERIFICATION_FAILED":
-                    act["defense_status"] = "Verification Failed"
-                elif st in ("EXECUTED", "MITIGATION_APPLIED"):
-                    act["defense_status"] = "Mitigation Applied"
-                else:
-                    act["defense_status"] = "Verification Pending"
-                active.append(act)
+        views = [response_action_view(row) for row in rows]
+        active = [item for item in views if item["is_active_temporary_control"]]
+        expired = [item for item in views if item["is_expired"]]
 
     return jsonify(
         status="success",
@@ -3268,10 +3152,9 @@ def matrix():
         check_and_update_expired_controls(c)
         for sig, (tid, name, tactic) in REGISTRY.items():
             count = c.execute("SELECT COUNT(*) FROM alerts WHERE signature=?", (sig,)).fetchone()[0]
-            # VERIFIED must be set only after independent confirmation of the host nft set.
-            # Expired actions are excluded from the verified mitigation count!
-            mitigated = c.execute("""
-                SELECT COUNT(DISTINCT r.action_id) FROM response_actions r
+            # Historical operational records are separate from E5 verification.
+            recorded = c.execute("""
+                SELECT r.* FROM response_actions r
                 LEFT JOIN incidents i ON r.incident_id = i.incident_id
                 WHERE r.action_type = 'BLOCK_IP'
                   AND r.status = 'VERIFIED'
@@ -3280,7 +3163,8 @@ def matrix():
                     OR
                     (r.incident_id IS NULL AND r.target_ip IN (SELECT source_ip FROM alerts WHERE signature = ?))
                   )
-            """, (sig, sig)).fetchone()[0]
+            """, (sig, sig)).fetchall()
+            mitigated = sum(response_action_view(row)["historical_verification_record"] for row in recorded)
 
             latest_action = c.execute("""
                 SELECT r.status, r.timeout_seconds, r.executed_at, r.created_at FROM response_actions r
@@ -3303,9 +3187,7 @@ def matrix():
                 state = "DETECTED"
                 if latest_action:
                     act_st = latest_action["status"]
-                    if act_st == "VERIFIED":
-                        defense_status = "Verified"
-                    elif act_st in ("EXECUTED", "MITIGATION_APPLIED"):
+                    if act_st in ("EXECUTED", "MITIGATION_APPLIED"):
                         defense_status = "Mitigation Applied"
                     elif act_st == "VERIFICATION_PENDING":
                         defense_status = "Verification Pending"
@@ -3446,7 +3328,7 @@ def list_incidents():
         act_sql = f"""
             SELECT action_id, incident_id, target_ip, action_type, status, triggered_by,
                    created_at, executed_at, timeout_seconds, message,
-                   verification_evidence, verified_at, expires_at
+                   verification_evidence, verified_at, expires_at, research_review_json
             FROM response_actions
             WHERE incident_id IN ({inc_placeholders}) OR target_ip IN ({ip_placeholders})
             ORDER BY action_id DESC
@@ -3456,12 +3338,7 @@ def list_incidents():
         actions_by_inc = {}
         actions_by_ip = {}
         for ar in all_act_rows:
-            ad = dict(ar)
-            is_exp, rem, exp_iso = compute_action_expiry(ad)
-            ad["is_expired"] = is_exp
-            ad["time_remaining_seconds"] = rem
-            ad["expires_at"] = exp_iso
-            ad["is_temporary"] = bool(ad.get("timeout_seconds") and int(ad["timeout_seconds"]) > 0)
+            ad = response_action_view(ar)
             if ad.get("incident_id"):
                 actions_by_inc.setdefault(ad["incident_id"], []).append(ad)
             if ad.get("target_ip"):
@@ -3487,11 +3364,7 @@ def list_incidents():
                     matched_actions.append(a)
             matched_actions.sort(key=lambda a: int(a["action_id"]), reverse=True)
 
-            active_temp = [
-                a for a in matched_actions
-                if a.get("is_temporary") and not a.get("is_expired")
-                and a.get("status") in ("VERIFIED", "EXECUTED", "MITIGATION_APPLIED", "VERIFICATION_PENDING", "APPROVED", "PENDING")
-            ]
+            active_temp = [action for action in matched_actions if action["is_active_temporary_control"]]
 
             inc["response_actions"] = matched_actions
             inc["latest_action"] = matched_actions[0] if matched_actions else None
@@ -3537,10 +3410,20 @@ def get_incident_details(incident_id):
                    metadata_json, destination_ip, destination_port, protocol,
                    classification_type, detection_method, confidence, anomaly_score,
                    model_name, model_version, status, analyst_disposition,
-                   measurement_window_seconds, threshold_value, observed_value
+                   measurement_window_seconds, threshold_value, observed_value, reported_sensor,
+                   reported_observation_time, reported_signature
             FROM alerts WHERE incident_id = ? ORDER BY id DESC
         """, (incident_id,)).fetchall()
         alerts = [dict(a) for a in alert_rows]
+        current = alerts[0] if alerts else {}
+        current = operational_observation(
+            dict(current, signature=sig, source_ip=inc['source_ip'], target_ip=current.get('destination_ip'),
+                 threshold_value=current.get('threshold_value'), observed_value=current.get('observed_value'),
+                 measurement_window_seconds=current.get('measurement_window_seconds'),
+                 reported_sensor=current.get('reported_sensor'), reported_signature=current.get('reported_signature'),
+                 reported_observation_time=current.get('reported_observation_time'), timestamp=current.get('timestamp'),
+                 detection_metadata=(current.get('metadata_json') or '')[:8192], authenticated_ingestion_receipt=False))
+        inc["response_review"] = operational_response_review(current)
 
         # Related alerts
         related_rows = c.execute("""
@@ -3560,43 +3443,14 @@ def get_incident_details(incident_id):
         action_rows = c.execute("""
             SELECT action_id, incident_id, target_ip, action_type, status, triggered_by,
                    created_at, executed_at, timeout_seconds, message,
-                   verification_evidence, verified_at, expires_at
+                   verification_evidence, verified_at, expires_at, research_review_json
             FROM response_actions
             WHERE incident_id = ? OR target_ip = ?
             ORDER BY action_id DESC
         """, (incident_id, inc["source_ip"])).fetchall()
 
-        actions = []
-        active_temp = []
-        for ar in action_rows:
-            ad = dict(ar)
-            is_exp, rem, exp_iso = compute_action_expiry(ad)
-            ad["is_expired"] = is_exp
-            ad["time_remaining_seconds"] = rem
-            ad["expires_at"] = exp_iso
-            ad["is_temporary"] = bool(ad.get("timeout_seconds") and int(ad["timeout_seconds"]) > 0)
-            st = ad.get("status", "")
-            is_dry = (st == "DRY_RUN" or any(k in (ad.get("message") or "").lower() for k in ("dry_run", "dry-run", "dry run", "simulat")))
-            ad["is_dry_run"] = is_dry
-            ad["enforcement_type"] = "SIMULATED" if is_dry else "REAL"
-            if is_exp or st == "EXPIRED":
-                ad["defense_status"] = "Expired"
-            elif st == "VERIFIED":
-                ad["defense_status"] = "Verified"
-            elif st == "VERIFICATION_FAILED":
-                ad["defense_status"] = "Verification Failed"
-            elif st == "VERIFICATION_PENDING":
-                ad["defense_status"] = "Verification Pending"
-            elif st in ("EXECUTED", "MITIGATION_APPLIED"):
-                ad["defense_status"] = "Mitigation Applied"
-            elif st in ("PENDING", "APPROVED"):
-                ad["defense_status"] = "Verification Pending"
-            else:
-                ad["defense_status"] = "Detected"
-
-            actions.append(ad)
-            if ad["is_temporary"] and not is_exp and st in ("VERIFIED", "EXECUTED", "MITIGATION_APPLIED", "VERIFICATION_PENDING", "APPROVED", "PENDING"):
-                active_temp.append(ad)
+        actions = [response_action_view(row) for row in action_rows]
+        active_temp = [action for action in actions if action["is_active_temporary_control"]]
 
         def_st, primary_act = resolve_incident_defense_status(inc, actions)
         inc["defense_status"] = def_st
@@ -3672,6 +3526,9 @@ def update_incident_status(incident_id):
     new_status = str(d.get("status", "")).upper().strip()
     if new_status not in VALID_INCIDENT_STATUSES:
         return jsonify(error=f"Invalid status '{new_status}'. Allowed: {list(VALID_INCIDENT_STATUSES)}"), 400
+    if new_status == "CONTAINED":
+        return jsonify(error="Incident containment cannot be asserted through a workflow status change.",
+                       reason="LIVE_OUTCOME_UNVERIFIED"), 409
     rationale = str(d.get("rationale", "")).strip()[:1000]
 
     if new_status == "CLOSED" and not rationale:
@@ -3846,7 +3703,9 @@ def list_alerts():
             sig = ad["signature"]
             reg = REGISTRY.get(sig, (ad["mitre_id"] or None, sig, "Unclassified" if ad["classification_type"] != "known_attack" else "Unknown"))
             ad["technique_id"] = ad["mitre_id"] or reg[0]
-            ad["technique_name"] = reg[1] if sig in REGISTRY else (ad["signature"] if ad["classification_type"] == "suspicious_anomaly" else "Unclassified Telemetry")
+            ad["technique_name"] = (
+                "Authentication Failure" if sig == "AUTH_FAILURE" else reg[1] if sig in REGISTRY
+                else ad["signature"] if ad["classification_type"] == "suspicious_anomaly" else "Unclassified Telemetry")
             ad["tactic"] = reg[2] if sig in REGISTRY else ("Anomaly" if ad["classification_type"] == "suspicious_anomaly" else "Triage")
             ad["classification_type"] = ad.get("classification_type") or "known_attack"
             ad["detection_method"] = ad.get("detection_method") or "rule"
@@ -3893,7 +3752,7 @@ def get_alert_detail(identifier):
         sig = ad["signature"]
         reg = REGISTRY.get(sig, (ad["mitre_id"] or None, sig, "Unclassified"))
         ad["technique_id"] = ad["mitre_id"] or reg[0]
-        ad["technique_name"] = reg[1] if sig in REGISTRY else ad["signature"]
+        ad["technique_name"] = "Authentication Failure" if sig == "AUTH_FAILURE" else reg[1] if sig in REGISTRY else ad["signature"]
         ad["tactic"] = reg[2] if sig in REGISTRY else ("Anomaly" if ad["classification_type"] == "suspicious_anomaly" else "Triage")
         if ad.get("metadata_json"):
             try:

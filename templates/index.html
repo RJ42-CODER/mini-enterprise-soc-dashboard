@@ -8,6 +8,7 @@
   <meta name="description" content="Mini Enterprise Defensive SOC - Real-time Threat Detection, Purple Team Validation, and Autonomous Containment Workbench">
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard_component.css', v=cache_bust) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='resilient.css', v=cache_bust) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='decision_journey.css', v=cache_bust) }}">
 </head>
 
 <body class="soc-body resilient operational-mode">
@@ -205,11 +206,11 @@
             </div>
             <div class="kpi-card">
               <div class="kpi-header">
-                <span class="kpi-label">VERIFIED MITIGATIONS</span>
+                <span class="kpi-label">RECORDED HISTORICAL MITIGATIONS</span>
                 <span class="kpi-icon-pill">✅</span>
               </div>
               <div id="stat-mitigated" class="kpi-value mono-text">0</div>
-              <div class="kpi-subtext">Confirmed host nftables blocks</div>
+              <div class="kpi-subtext">Previously recorded operational outcomes</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-header">
@@ -217,7 +218,7 @@
                 <span class="kpi-icon-pill">⏱️</span>
               </div>
               <div id="stat-temp-controls" class="kpi-value mono-text">0</div>
-              <div class="kpi-subtext">Active containment with expiry</div>
+              <div class="kpi-subtext">Recorded implementations within their timeout</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-header">
@@ -454,6 +455,7 @@
         <section id="view-incident-detail" class="soc-view" aria-labelledby="detail-incident-id" hidden>
           <!-- Dedicated Workbench Component Included -->
           {% include "incident_component.html" %}
+          <button id="incident-journey" class="btn btn-outline" type="button">View Decision Journey</button>
         </section>
 
         <!-- ==============================================================
@@ -517,7 +519,7 @@
           <div class="page-header-bar">
             <div>
               <h2 id="mitre-full-heading" class="page-title">MITRE ATT&amp;CK PURPLE TEAM MATRIX</h2>
-              <p class="page-subtitle">Adversary techniques mapped to defensive SOC detection signatures and verified host mitigations.</p>
+              <p class="page-subtitle">Adversary techniques mapped to SOC detections and historical mitigation records.</p>
             </div>
             
           </div>
@@ -551,7 +553,7 @@
           <div class="containment-safety-notice">
             <div class="safety-icon" aria-hidden="true">⚠️</div>
             <div class="safety-text">
-              <strong>Containment Safety Notice:</strong> Containment requests enter <code>PENDING</code> status and require explicit analyst approval. Host mitigation is marked <strong>VERIFIED</strong> only after authentic host firewall confirmation. Closed incidents without verified proof are never marked verified.
+              <strong>Response safety</strong> · Analyst requests are recorded for research review. Live dispatch and live verification are disabled. Historical implementation records are displayed separately.
             </div>
           </div>
 
@@ -581,7 +583,7 @@
                   <th>Timeout / Expiry</th>
                   <th>Verification Evidence</th>
                   <th>Triggered By</th>
-                  <th>Executed (UTC)</th>
+                  <th>Lifecycle time (UTC)</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -947,6 +949,7 @@
         <button type="button" class="modal-close-btn" id="modal-close-alert-detail">&times;</button>
       </div>
       <div class="modal-body" style="max-height:70vh; overflow-y:auto;">
+        <button id="alert-journey" class="btn btn-outline" type="button" disabled>View Decision Journey</button>
         <!-- Alert Badges Cluster -->
         <div id="modal-alert-badges" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;"></div>
 
@@ -1029,6 +1032,8 @@
   </div>
 
   <script src="{{ url_for('static', filename='resilient.js', v=cache_bust) }}"></script>
+  <dialog id="operational-journey" aria-labelledby="operational-journey-title"><form method="dialog"><button class="btn btn-outline">Close</button></form><h2 id="operational-journey-title">Decision Journey</h2><div id="operational-stages" class="pipeline" role="tablist" aria-label="Assessment stages"></div><section id="operational-stage-details" class="stage-details" aria-live="polite"></section><div id="operational-journey-overview" class="journey-overview"></div></dialog>
+  <script src="{{ url_for('static', filename='decision_journey.js', v=cache_bust) }}"></script>
   <script src="{{ url_for('static', filename='dashboard_component.js') }}?v={{ cache_bust }}"></script>
 </body>
 

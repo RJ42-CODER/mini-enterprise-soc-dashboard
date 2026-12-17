@@ -1,0 +1,51 @@
+diff --git a/security_agent/detector.py b/security_agent/detector.py
+--- a/security_agent/detector.py
++++ b/security_agent/detector.py
+@@ -608,5 +608,6 @@
+             tier = self.waf.brute_force_protector.get_tier(source_ip)
+ 
++        alert_threshold = 3
+         mitigation_record = None
+-        if count >= 3:
++        if count >= alert_threshold:
+             sev = "HIGH"
+@@ -641,11 +642,22 @@
+-        meta = {"username": username, "failure_count": count, "is_burst": count >= 3}
++        is_burst = count >= alert_threshold
++        meta = {
++            "username": username,
++            "failure_count": count,
++            "is_burst": is_burst,
++            "threshold_value": alert_threshold,
++            "measurement_window_seconds": self.auth_decay_seconds,
++            "detection_method": "sliding_window",
++            "detection_reason": (
++                "Authentication failure count reached the Portal threshold."
++                if is_burst else "Failed authentication observed below the Portal threshold."
++            ),
++        }
+         if mitigation_record:
+             meta["mitigation_action_id"] = mitigation_record["action_id"]
+             meta["lockout_tier"] = tier
+ 
+         event = self._trigger_event(
+             event_type=event_type,
+-            signature="BRUTE_FORCE_AUTH",
++            signature="BRUTE_FORCE_AUTH" if is_burst else "AUTH_FAILURE",
+             severity=sev,
+             source_ip=source_ip,
+             destination_port=self.server_port,
+diff --git a/tests/test_security_portal.py b/tests/test_security_portal.py
+--- a/tests/test_security_portal.py
++++ b/tests/test_security_portal.py
+@@ -185,7 +185,9 @@
+         # 1st attempt: LOGIN_FAILED, severity LOW
+         evt1 = detector.record_auth_failure(ip, "alice")
+-        assert evt1["signature"] == "BRUTE_FORCE_AUTH"
++        assert evt1["signature"] == "AUTH_FAILURE"
+         assert evt1["event_type"] == "LOGIN_FAILED"
+         assert evt1["severity"] == "LOW"
+         assert evt1["metadata"]["failure_count"] == 1
++        assert evt1["metadata"]["threshold_value"] == 3
++        assert evt1["metadata"]["measurement_window_seconds"] == 10
+ 

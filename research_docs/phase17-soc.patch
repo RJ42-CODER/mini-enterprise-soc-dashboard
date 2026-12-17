@@ -1,0 +1,96 @@
+diff --git a/soc_backend.py b/soc_backend.py
+--- a/soc_backend.py
++++ b/soc_backend.py
+@@ -708,6 +708,7 @@ def notify_slack(attacker_ip: str, attack_type: str, mitre_id: str, status: str,
+ 
+ # 6 Core MITRE ATT&CK Mappings + Canary Breach
+ REGISTRY = {
++ "CROSS_SITE_SCRIPTING": (None, "Cross-site scripting (XSS)", "Unclassified"),
+  "PORT_SCAN": ("T1046", "Network Service Discovery", "Reconnaissance"),
+  "DIR_FUZZ": ("T1083", "File and Directory Discovery", "Discovery"),
+  "PATH_TRAVERSAL": ("T1083", "File and Directory Discovery", "Discovery"),
+@@ -801,6 +802,22 @@ RESPONSE_POLICIES: Dict[str, Dict[str, Any]] = {
+         "description": "Apply authentication throttling, progressive delays (exponential backoff), and appropriate account-aware controls. Avoid automatic permanent blocking.",
+         "pending_reason": "Authentication service progressive backoff, CAPTCHA challenge, and account-aware lockout instrumentation pending deployment.",
+     },
++    "CROSS_SITE_SCRIPTING": {
++        "signature": "CROSS_SITE_SCRIPTING",
++        "technique_id": None,
++        "technique_name": "Cross-site scripting (XSS)",
++        "tactic": "Unclassified",
++        "policy_name": "XSS signature review",
++        "trigger_conditions": "Portal markup rule matched",
++        "selected_response": "LOG_MONITOR",
++        "action_type": "LOG_MONITOR",
++        "scope": "application",
++        "duration_seconds": None,
++        "verification_method": "analyst_review",
++        "is_supported": False,
++        "description": "Review the match. Browser execution is unverified.",
++        "pending_reason": "Observation only.",
++    },
+     "COMMAND_INJECTION": {
+         "signature": "COMMAND_INJECTION",
+         "technique_id": "T1059",
+@@ -881,6 +898,8 @@ def get_response_policy(signature: Optional[str]) -> Dict[str, Any]:
+ 
+ # Canonical normalization for website agent & detector event types
+ EVENT_NORMALIZATION = {
++    "XSS": "CROSS_SITE_SCRIPTING",
++    "CROSS_SITE_SCRIPTING": "CROSS_SITE_SCRIPTING",
+     # PORT_SCAN
+     "PORT_SCAN": "PORT_SCAN",
+     "PORTSCAN": "PORT_SCAN",
+@@ -2599,6 +2618,18 @@ def ingest():
+     else:
+         # Check standard registered attack aliases first
+         mapped_sig = EVENT_NORMALIZATION.get(cleaned_sig)
++        # Older Portal versions share one wire signature for two rules.
++        if mapped_sig == "COMMAND_INJECTION" and detector_meta.get("attack_type") == "CROSS_SITE_SCRIPTING":
++            mapped_sig = "CROSS_SITE_SCRIPTING"
++        if mapped_sig in ("SQL_INJECTION", "COMMAND_INJECTION", "CROSS_SITE_SCRIPTING", "PATH_TRAVERSAL"):
++            nested_method = detector_meta.get("http_method")
++            if not (d.get("method") or d.get("http_method")) and isinstance(nested_method, str):
++                if nested_method.upper() in ("GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"):
++                    http_method = nested_method.upper()
++            nested_path = detector_meta.get("requested_path") or detector_meta.get("path")
++            if not requested_path and isinstance(nested_path, str) and nested_path.startswith("/"):
++                requested_path = nested_path.partition("?")[0].partition("#")[0][:512]
++            # Nested response_status is a rule outcome, not an HTTP observation.
+         if mapped_sig in ("AUTH_FAILURE", "BRUTE_FORCE_AUTH"):
+             count = detection_number(detector_meta.get("failure_count"), observed_val, integer=True)
+             observed_val = count
+diff --git a/static/dashboard_component.js b/static/dashboard_component.js
+--- a/static/dashboard_component.js
++++ b/static/dashboard_component.js
+@@ -823,6 +823,8 @@
+         : classType === "known_attack" ? "KNOWN ATTACK" : (classType === "suspicious_anomaly" ? "SUSPICIOUS ANOMALY" : "UNKNOWN / OOD");
+       leftTop.append(node("span", `badge ${classBadgeCls}`, classBadgeText));
+ 
++      if (alert.signature) leftTop.append(node("span", "badge badge-neutral", alert.signature));
++
+       // Detection method badge
+       const methodType = alert.detection_method || "rule";
+       const methodBadgeCls = methodType === "ml_model" ? "badge-purple" : (methodType === "statistical_anomaly" ? "badge-cyan" : "badge-neutral");
+@@ -853,6 +855,10 @@
+       // Alert Title
+       const title = alert.technique_name ? `${alert.technique_name} from ${alert.source_ip}` : (alert.message || "Security Telemetry Alert");
+       card.append(node("h3", "alert-title", title));
++      if (!focusMode && alert.event_id) {
++        card.append(node("p", "alert-desc", "Event " + alert.event_id +
++          (alert.ingested_at ? " | Received " + alert.ingested_at : "")));
++      }
+ 
+       // Description / Message
+       if (!focusMode && alert.message) {
+diff --git a/templates/index.html b/templates/index.html
+--- a/templates/index.html
++++ b/templates/index.html
+@@ -356,6 +356,7 @@
+                 <option value="DIR_FUZZ">DIR_FUZZ</option>
+                 <option value="SQL_INJECTION">SQL_INJECTION</option>
+                 <option value="COMMAND_INJECTION">COMMAND_INJECTION</option>
++                <option value="CROSS_SITE_SCRIPTING">CROSS_SITE_SCRIPTING</option>
+                 <option value="PATH_TRAVERSAL">PATH_TRAVERSAL</option>
+                 <option value="BRUTE_FORCE_AUTH">BRUTE_FORCE_AUTH</option>
+                 <option value="PORT_SCAN">PORT_SCAN</option>

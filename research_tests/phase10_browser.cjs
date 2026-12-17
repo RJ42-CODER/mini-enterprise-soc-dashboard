@@ -52,6 +52,7 @@ async function main() {
     const sizes = [[1920,1080],[1366,768],[1280,720],[390,844]];
     const size = (width,height) => send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     async function screen(name) {
+      if (env.RS_CHECK_JOURNEY === '1' && name.startsWith('resilient-')) return;
       const result = await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
       await writeFile(join(env.RS_OUTPUT,name+'.png'),Buffer.from(result.data,'base64'));
     }
@@ -81,6 +82,63 @@ async function main() {
     await click('#sidebar-toggle-btn');
     await sleep(200);
     await screen('resilient-operational');
+    if (env.RS_CHECK_JOURNEY === '1') {
+      await click('#nav-alerts');
+      await waitFor('Isolated alert displayed',()=>run("!!Array.from(document.querySelectorAll('.alert-item-card button')).find(b=>b.textContent==='Inspect Alert')"));
+      const governed = env.RS_CHECK_GOVERNED_RESPONSE === '1';
+      await run(governed
+        ? "Array.from(document.querySelectorAll('.alert-item-card')).find(card=>card.textContent.includes('AUTHENTICATION OBSERVATION')).querySelector('button').click(); true"
+        : "Array.from(document.querySelectorAll('.alert-item-card button')).find(b=>b.textContent==='Inspect Alert').click(); true");
+      await waitFor('Alert journey control',()=>run("!document.querySelector('#alert-journey').disabled"));
+      await click('#alert-journey');
+      await waitFor('Operational result bound',()=>run("document.querySelector('#operational-stages').children.length===5 && document.querySelector('#operational-journey-overview').innerText.includes('journey-browser-fixture')"));
+      assert(await run("document.querySelector('#operational-stage-details').innerText.includes('No trusted sensor registry')"));
+      if (governed) {
+        assert(await run("document.querySelector('#operational-journey-overview').innerText.includes('does not establish sustained brute force')"));
+        await click('#operational-journey form button');
+        await click('#modal-close-alert-detail');
+        await click('#nav-investigations');
+        await waitFor('Threshold incident displayed',()=>run("Array.from(document.querySelectorAll('.incident-item-card')).some(card=>card.innerText.includes('Brute Force'))"));
+        await run("Array.from(document.querySelectorAll('.incident-item-card')).find(card=>card.innerText.includes('Brute Force')).querySelector('button').click(); true");
+        await waitFor('Exact policy proposal',()=>run("document.querySelector('#inc-policy-assessed').textContent==='AUTH_THROTTLE'"));
+        await click('#inc-tab-response');
+        await run("window.confirm=()=>true; true");
+        await click('#btn-wf-request-block');
+        await waitFor('Exact request denied',()=>run("document.querySelector('#operational-journey').open && document.querySelector('#operational-journey-overview').innerText.includes('DENIED') && document.querySelector('#operational-journey-overview').innerText.includes('rate_per_minute')"));
+        assert(await run("document.querySelector('#operational-stages').innerText.includes('Unverified')"));
+        assert(await run("document.querySelector('#operational-stage-details').innerText.includes('fixture-portal')"));
+        await screen('phase16-operational-journey');
+        await run("document.querySelector('#operational-journey-overview').scrollIntoView({block:'start',behavior:'instant'}); true");
+        await screen('phase16-exact-proposal');
+        await click('#operational-journey form button');
+        await click('#nav-actions');
+        await waitFor('Pending implementation is historical',()=>run("document.querySelector('#all-actions-body').textContent.includes('Pending Implementation') && document.querySelector('#all-actions-body').textContent.includes('Denied') && document.querySelector('#actions-temp-controls-badge').textContent==='0 Active'"));
+        await run("document.querySelector('#all-actions-body').scrollIntoView({block:'center',behavior:'instant'}); true");
+        await sleep(250);
+        await screen('phase16-response-lifecycle');
+      } else if (env.RS_CHECK_AUTH_REVIEW === '1') {
+        assert(await run("document.querySelector('#operational-journey-overview').innerText.includes('does not establish sustained brute force')"));
+        await screen('phase15-operational-journey');
+        await click('#operational-stages-stage-5');
+        assert(await run("document.querySelector('#operational-stage-details').innerText.includes('No independent live outcome verification')"));
+        await run("document.querySelector('#operational-journey-overview').scrollIntoView({block:'start'}); true");
+        await screen('phase15-operational-evidence');
+        await click('#operational-journey form button');
+        await waitFor('Decision Journey closed',()=>run("!document.querySelector('#operational-journey').open"));
+        await click('#modal-close-alert-detail');
+        await click('#nav-investigations');
+        await waitFor('Isolated investigation displayed',()=>run("!!document.querySelector('.incident-item-card button')"));
+        await click('.incident-item-card button');
+        await waitFor('Policy details',()=>run("document.querySelector('#inc-policy-response').textContent==='LOG_MONITOR'"));
+        await click('#inc-tab-response');
+        assert(await run("document.querySelector('#modal-alert-detail').hidden && document.querySelector('#inc-policy-desc').textContent.includes('Review failed authentication') && document.querySelector('#inc-policy-assessed').textContent==='LOG_MONITOR' && document.querySelector('#inc-policy-capability-badge').textContent==='Passive review only' && document.querySelector('#btn-wf-request-block').disabled"));
+        await run("document.querySelector('#inc-policy-card').scrollIntoView({block:'center',behavior:'instant'}); true");
+        await waitFor('Policy card visible',()=>run("(()=>{const rect=document.querySelector('#inc-policy-card').getBoundingClientRect();return rect.height>0 && rect.top>60 && rect.bottom<innerHeight})()"));
+        await screen('phase15-operational-response');
+      } else {
+        await screen('phase14-operational-journey');
+      }
+    }
 
     await send('Page.navigate',{url:`http://127.0.0.1:${env.RS_LAB_PORT}/`});
     await waitFor('Research assets',() => run("Boolean(window.ResilientUI && document.querySelector('#login'))"));
@@ -187,6 +245,25 @@ async function main() {
       assert(await run("document.querySelector('#measured-experiments').innerText.includes('Not evaluable') && document.querySelector('#measured-experiments').innerText.includes('3,000 events in 300 holdout cases')"));
       assert(await run("['14/214 (6.54%)','170/214 (79.44%)','184,264','2.70%','4.96%','duplicate-evidence family'].every(value=>document.querySelector('#measured-experiments').innerText.includes(value))"));
       console.log('Verified Phase 11 measured analytics and its unavailable baseline indicator.');
+    }
+    if (env.RS_CHECK_JOURNEY === '1') {
+      await click('[data-view=replay]');
+      await run("document.querySelector('#dataset').value='analyst-journey';document.querySelector('#dataset').dispatchEvent(new Event('change')); true");
+      await click('#load');
+      await waitFor('Development journey loaded',()=>run("document.querySelector('#metadata').textContent.includes('shared identity') && !busy"));
+      await click('[data-action=start]');
+      await waitFor('Journey replay complete',()=>run("document.querySelector('#replay-state').textContent.startsWith('Complete') && !busy"));
+      await click('[data-view=overview]');
+      await click('#timeline > button');
+      await waitFor('Journey drawer',()=>run("!document.querySelector('#drawer-decisions').disabled"));
+      await click('#drawer-decisions');
+      await click('#pipeline-stage-2');
+      assert(await run("document.querySelector('#stage-details').innerText.includes('shared') && document.querySelector('#journey-overview').innerText.includes('Hypothetical positive response')"));
+      const milestone = env.RS_CHECK_GOVERNED_RESPONSE === '1' ? 'phase16' : env.RS_CHECK_AUTH_REVIEW === '1' ? 'phase15' : 'phase14';
+      await size(1366,900); await screen(milestone+'-synthetic-journey');
+      await run("document.querySelector('#journey-overview .rs-charts').scrollIntoView({block:'center'}); true");
+      if (milestone === 'phase14') await screen(milestone+'-synthetic-comparison');
+      console.log('Verified operational and shared-identity Decision Journeys.');
     }
     assert.deepEqual(errors,[]);
     console.log('Verified empty states, sticky navigation, all three cases, five pipeline panels, clipboard, dataset validation guard, upload replay and reduced motion.');

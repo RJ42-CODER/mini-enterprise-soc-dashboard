@@ -1,28 +1,6 @@
 'use strict';
 
 const byId = id => document.getElementById(id);
-const stages = {
-  evidence_reliability: 'Evidence reliability', source_attribution: 'Source attribution',
-  action_proportionality: 'Action proportionality', dry_run_authorization: 'Dry-run authorization',
-  verification: 'Independent verification'
-};
-const reasonText = {
-  OBSERVATIONS_NOT_SUPPLIED:'Independent outcome observations were not supplied, so E5 cannot verify an outcome.',
-  PROTECTED_TARGET:'Trusted protection rules reject disruption of this target.',
-  PROTECTED_SERVICE_DISRUPTION:'Independent synthetic observations corroborate harm to a protected service.',
-  SIMULATED_SAFE_OUTCOME:'The observed synthetic interval met the verification requirements.',
-  UPSTREAM_DISPROPORTIONATE:'The proportionality assessment did not support this proposal.',
-  SAFETY_PREREQUISITES_MISSING:'Required safety information is missing.',
-  DRY_RUN_PREREQUISITES_SATISFIED:'The proposal met the requirements for dry-run authorization only.',
-  TRUSTED_PROVENANCE_BINDING_REQUIRED:'The evidence has no independently trusted provenance binding.',
-  EVIDENCE_INSUFFICIENT:'The evidence did not meet the reliability requirement.',
-  E1_INSUFFICIENT:'The evidence reliability finding cannot support source attribution.',
-  CONFLICTING_ASSOCIATIONS:'Supplied asset associations do not identify one consistent source.',
-  AUTHORIZATION_MISSING:'No matching independent approval is available.',
-  AUTHORIZATION_DENIED:'An applicable approval record denies the proposal.',
-  ASSOCIATION_MISSING:'No trusted asset association was supplied for this source.',
-  ACTIVITY_BINDING_REQUIRED:'A trusted link between the source and the activity is required.'
-};
 let token = '', session = '', selected = '', busy = false, view = 'overview';
 let navigationCollapsed = false, latestState = null;
 let selectedDataset = null, validatedDataset = null, pendingFile = null;
@@ -30,9 +8,7 @@ let uploadSequence = 0, pollTask = null;
 let measuredResults = null;
 const presentationReports = new Map();
 
-function reasonSummary(reasons = []) {
-  return [...new Set(reasons.map(code => reasonText[code]).filter(Boolean))];
-}
+const reasonSummary = DecisionJourney.reasonSummary;
 
 function statusLabel(status) {
   return status ? status.toLowerCase().replaceAll('_',' ').replace(/^./,letter => letter.toUpperCase()) : 'Unavailable';
@@ -153,6 +129,7 @@ function clearDetail() {
   selected = '';
   byId('history-chart').replaceChildren();
   byId('stages').replaceChildren();
+  byId('journey-overview').replaceChildren();
   byId('stage-details').removeAttribute('aria-labelledby');
   for (const id of ['incident','history','report-data','stage-details']) byId(id).textContent = 'Select a replayed event or research case.';
   for (const id of ['copy','export']) byId(id).disabled = true;
@@ -338,66 +315,6 @@ async function refresh() {
   }
 }
 
-function renderPipeline(assessment, applicability = {}, scope = null) {
-  const entries = Object.entries(stages);
-  const panel = byId('stage-details');
-  function activate(index, focus = false) {
-    const [key,title] = entries[index];
-    const result = assessment?.[key];
-    const context = applicability[key];
-    tabs.forEach((tab,i) => { tab.setAttribute('aria-selected',String(i === index)); tab.tabIndex = i === index ? 0 : -1; });
-    if (focus) tabs[index].focus();
-    panel.setAttribute('aria-labelledby',tabs[index].id);
-    panel.replaceChildren(node('h2',title),node('p',context?.explanation || result?.explanation || 'No pipeline assessment is available for this record.','stage-summary'));
-    if (!result) return;
-    if (scope) panel.append(node('p',scope.kind === 'CASE_BUNDLE'
-      ? `Assessment scope: complete ${scope.observation_count}-observation case bundle.`
-      : 'Assessment scope: selected record only.','stage-timestamp'));
-    const explanations = reasonSummary([...(result.reasons || []), ...(result.missing || [])]);
-    if (explanations.length) {
-      const list = node('ul',null,'stage-reasons');
-      for (const explanation of explanations) list.append(node('li',explanation));
-      panel.append(list);
-    }
-    const time = (key === 'verification' && assessment.verification_evaluated_at) || assessment.evaluated_at;
-    if (time) panel.append(node('p',`Evaluated ${time}`,'stage-timestamp'));
-    const digest = result.fingerprint || assessment.evidence_input_sha256;
-    if (digest) {
-      const row = node('div',null,'fingerprint');
-      const copy = node('button','Copy fingerprint');
-      copy.type = 'button';
-      copy.onclick = execute(async () => {
-        await navigator.clipboard.writeText(digest);
-        copy.textContent = 'Copied';
-      });
-      row.append(node('span',result.fingerprint ? 'Stage fingerprint' : 'Evidence fingerprint'),node('code',`${digest.slice(0,12)}…${digest.slice(-8)}`),copy);
-      panel.append(row);
-    }
-    const technical = node('details',null,'stage-technical');
-    const facts = node('div');
-    technical.append(node('summary','Technical details'),facts);
-    fields(facts, {'Recorded status':result.status,'Reason codes':result.reasons,'Applicability code':context?.code,'Missing prerequisites':result.missing,
-      'Recorded mode':result.mode || 'Not recorded','Next steps':assessment.next_steps});
-    panel.append(technical);
-  }
-  const tabs = entries.map(([key,title],i) => {
-    const tab = node('button');
-    tab.type = 'button'; tab.id = `pipeline-stage-${i+1}`;
-    tab.setAttribute('role','tab'); tab.setAttribute('aria-controls','stage-details');
-    tab.append(node('span',`E${i+1}`,'pipeline-step'),node('strong',title),node('span',statusLabel(assessment?.[key]?.status),'pipeline-status'));
-    if (applicability[key]?.code === 'OBSERVATION_UTC_UNAVAILABLE') tab.lastElementChild.textContent += ' · UTC time unavailable';
-    tab.onclick = () => activate(i);
-    tab.onkeydown = event => {
-      const target = {ArrowLeft:(i+4)%5,ArrowRight:(i+1)%5,Home:0,End:4}[event.key];
-      if (target !== undefined) { event.preventDefault(); activate(target,true); }
-    };
-    return tab;
-  });
-  byId('stages').replaceChildren(...tabs);
-  panel.setAttribute('role','tabpanel'); panel.tabIndex = 0;
-  activate(0);
-}
-
 async function selectEvent(id) {
   const drawer = byId('incident-drawer');
   clearDetail();
@@ -416,7 +333,8 @@ async function selectEvent(id) {
   ResilientUI.charts(byId('history-chart'), [{title:'Recorded IP activity by hour',source:'AICI related-event timeline',values:ResilientUI.hourly(investigation.I4_timeline?.events,row => row.timestamp)}]);
   fields(byId('report-data'), {'Evidence and explanation':investigation.I1_explanation, 'History':investigation.I2_history,
     'Findings and next steps':investigation.I5_report, 'Review provenance':investigation.I6_feedback});
-  renderPipeline(detail.assessment,detail.assessment_applicability,detail.assessment_scope);
+  DecisionJourney.renderPipeline(byId('stages'),byId('stage-details'),detail.assessment,detail.assessment_applicability,detail.assessment_scope,detail.journey);
+  DecisionJourney.renderOverview(byId('journey-overview'),detail);
   for (const id of ['copy','export','drawer-investigation','drawer-decisions']) byId(id).disabled = false;
   fields(byId('drawer-facts'), {'Event':event.signature,'Source':event.source_ip,'Provenance':event.source_provenance,
     'Reason':event.detection_reason,'Evidence':event.source_ref || event.event_id});

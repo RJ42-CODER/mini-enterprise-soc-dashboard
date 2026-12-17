@@ -69,7 +69,7 @@ def create_server(lab, *, port=8765, token=None):
             if self.path in _STATIC and self.command == 'GET':
                 name, mime = _STATIC[self.path]
                 return self.output(200, (ASSETS / name).read_bytes(), mime)
-            if self.path in ('/resilient.css', '/resilient.js') and self.command == 'GET':
+            if self.path in ('/resilient.css', '/resilient.js', '/decision_journey.js', '/decision_journey.css') and self.command == 'GET':
                 name = self.path[1:]
                 mime = 'text/css' if name.endswith('.css') else 'text/javascript'
                 return self.output(200, (ASSETS.parents[1] / 'static' / name).read_bytes(), mime + '; charset=utf-8')

@@ -1,0 +1,11 @@
+.journey-overview:empty { display:none; }
+.journey-overview dl,.stage-details dl { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(0,2fr); gap:.35rem .8rem; }
+.journey-overview dd,.stage-details dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.journey-overview dt,.stage-details dt { color:var(--rs-muted); }
+.journey-overview details { margin:.65rem 0; }
+.journey-overview pre { white-space:pre-wrap; word-break:break-word; }
+#operational-journey { color:var(--rs-text); background:var(--rs-panel); width:min(94vw,70rem); max-height:90vh; padding:1rem; border:1px solid var(--rs-line); border-radius:.6rem; }
+#operational-journey::backdrop { background:#070c15bb; }
+#operational-journey .pipeline { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:.4rem; margin:.8rem 0; }
+#operational-journey .pipeline button { text-align:left; display:grid; gap:.2rem; padding:.5rem; border:1px solid var(--rs-line); background:var(--rs-raised); color:inherit; cursor:pointer; }
+#operational-journey .pipeline button[aria-selected=true] { border-color:var(--rs-cyan); }

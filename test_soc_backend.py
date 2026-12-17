@@ -24,6 +24,25 @@ from soc_backend import (
 TEST_AGENT_TOKEN = "test_agent_secret_token_12345"
 TEST_ANALYST_TOKEN = "test_analyst_secret_token_67890"
 
+
+def seed_historical_action(aid, status, *, database=None):
+    """State fixture for historical dashboard tests. No response endpoint is involved."""
+    stamp = soc_backend.now()
+    with db(database, write=True) as connection:
+        connection.execute(
+            """UPDATE response_actions SET status=?, executed_at=?, research_review_json=NULL,
+                       verified_at=?, message='Historical test record'
+               WHERE action_id=?""",
+            (status, stamp, stamp if status == "VERIFIED" else None, aid))
+
+
+def verify_historical_fixture(aid, evidence, *, database=None):
+    """Exercise the historical evidence parser independently of disabled live verification."""
+    with db(database) as connection:
+        action = dict(connection.execute("SELECT * FROM response_actions WHERE action_id=?", (aid,)).fetchone())
+    ok, reason, _ = soc_backend.validate_verification_evidence(action, evidence)
+    return {"verified": ok, "status": "VERIFIED" if ok else "VERIFICATION_FAILED", "error": reason}
+
 class TestDefensiveSocBackend(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -416,17 +435,11 @@ class TestDefensiveSocBackend(unittest.TestCase):
         r_agent_pending1 = self.client.get("/api/agent/pending-actions", headers=agent_headers)
         self.assertEqual(len(r_agent_pending1.get_json()["actions"]), 0)
 
-        # Step 4: Analyst approves the action
+        # An analyst request cannot release an unbound action.
         r_app = self.client.post(f"/api/soc/response-actions/{action_id}/approve", headers=analyst_headers)
-        self.assertEqual(r_app.status_code, 200)
-        self.assertEqual(r_app.get_json()["status"], "APPROVED")
-
-        # Step 5: Agent polls pending actions (now finds approved action)
+        self.assertEqual(r_app.status_code, 409)
         r_agent_pending2 = self.client.get("/api/agent/pending-actions", headers=agent_headers)
-        actions = r_agent_pending2.get_json()["actions"]
-        self.assertEqual(len(actions), 1)
-        self.assertEqual(actions[0]["action_id"], action_id)
-        self.assertEqual(actions[0]["target_ip"], target_ip)
+        self.assertEqual(r_agent_pending2.get_json()["actions"], [])
 
         # Step 6: Agent reports execution status with authentic host proof
         proof = {
@@ -446,7 +459,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
             "action_id": action_id, "status": "EXECUTED", "message": "nftables element added",
             "evidence": proof
         })
-        self.assertEqual(r_status.status_code, 200)
+        self.assertEqual(r_status.status_code, 409)
 
         # Matrix should STILL be DETECTED (because EXECUTED is not VERIFIED)
         r_m2 = self.client.get("/api/soc/mitre-matrix", headers=analyst_headers)
@@ -454,19 +467,19 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # Step 7: Analyst verifies containment
         r_verify = self.client.post(f"/api/soc/response-actions/{action_id}/verify", headers=analyst_headers)
-        self.assertEqual(r_verify.status_code, 200)
-        self.assertEqual(r_verify.get_json()["status"], "VERIFIED")
+        self.assertEqual(r_verify.status_code, 409)
+        self.assertEqual(r_verify.get_json()["status"], "UNVERIFIED")
 
         # Step 8: Matrix reflects MITIGATED and resilience index = 100%
         r_m3 = self.client.get("/api/soc/mitre-matrix", headers=analyst_headers)
         data3 = r_m3.get_json()
         self.assertEqual(data3["detected_techniques"], 1)
-        self.assertEqual(data3["mitigated_techniques"], 1)
-        self.assertEqual(data3["resilience_index"], 100.0)
+        self.assertEqual(data3["mitigated_techniques"], 0)
+        self.assertEqual(data3["resilience_index"], 0.0)
 
         card = next(c for c in data3["matrix"] if c["signature"] == "SQL_INJECTION")
-        self.assertEqual(card["state"], "MITIGATED")
-        self.assertEqual(card["mitigated_count"], 1)
+        self.assertEqual(card["state"], "DETECTED")
+        self.assertEqual(card["mitigated_count"], 0)
 
     # -------------------------------------------------------------------------
     # 11. Incident Creation and Alert Correlation
@@ -716,7 +729,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # Verify incident transitioned to CONTAINMENT_PENDING_APPROVAL
         r_inc1 = self.client.get(f"/api/soc/incidents/{inc_id}", headers=analyst_headers)
-        self.assertEqual(r_inc1.get_json()["incident"]["status"], "CONTAINMENT_PENDING_APPROVAL")
+        self.assertEqual(r_inc1.get_json()["incident"]["status"], "NEW")
 
         # Matrix should STILL be DETECTED, not MITIGATED
         r_mat1 = self.client.get("/api/soc/mitre-matrix", headers=analyst_headers)
@@ -724,7 +737,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # 3. Analyst approves response action
         r_app = self.client.post(f"/api/soc/response-actions/{action_id}/approve", headers=analyst_headers)
-        self.assertEqual(r_app.status_code, 200)
+        self.assertEqual(r_app.status_code, 409)
 
         # 4. Agent reports execution with authentic host proof
         proof = {
@@ -744,7 +757,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
             "action_id": action_id, "status": "EXECUTED", "message": "Firewall rule created",
             "evidence": proof
         })
-        self.assertEqual(r_exec.status_code, 200)
+        self.assertEqual(r_exec.status_code, 409)
 
         # Matrix should STILL be DETECTED (executed is not verified)
         r_mat2 = self.client.get("/api/soc/mitre-matrix", headers=analyst_headers)
@@ -752,15 +765,15 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # 5. Analyst verifies containment
         r_ver = self.client.post(f"/api/soc/response-actions/{action_id}/verify", headers=analyst_headers)
-        self.assertEqual(r_ver.status_code, 200)
+        self.assertEqual(r_ver.status_code, 409)
 
-        # Verify incident transitioned to CONTAINED
+        # The denied request cannot advance the incident
         r_inc2 = self.client.get(f"/api/soc/incidents/{inc_id}", headers=analyst_headers)
-        self.assertEqual(r_inc2.get_json()["incident"]["status"], "CONTAINED")
+        self.assertEqual(r_inc2.get_json()["incident"]["status"], "NEW")
 
-        # Verify MITRE matrix now reflects MITIGATED
+        # No recorded mitigation
         r_mat3 = self.client.get("/api/soc/mitre-matrix", headers=analyst_headers)
-        self.assertEqual(r_mat3.get_json()["mitigated_techniques"], 1)
+        self.assertEqual(r_mat3.get_json()["mitigated_techniques"], 0)
 
     # -------------------------------------------------------------------------
     # 17. Incident Detail UI Markup and Component Structure
@@ -791,7 +804,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
         # 4. Containment & Response Console
         self.assertIn('id="btn-wf-request-block"', html)
         self.assertIn('id="incident-actions-container"', html)
-        self.assertIn('Containment Safety Notice', html)
+        self.assertIn('Live dispatch and live verification are disabled', html)
 
         # 5. Timeline & Analyst Notes
         self.assertIn('id="timeline-feed"', html)
@@ -864,16 +877,18 @@ class TestDefensiveSocBackend(unittest.TestCase):
         """Portal event types (LOGIN_FAILED, AUTH_BRUTE_FORCE, AUTH_SUCCESS) map accurately."""
         headers = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
 
-        # LOGIN_FAILED maps to BRUTE_FORCE_AUTH
+        # A single reported failure is not a brute-force signature.
         r_lf = self.client.post("/api/events", headers=headers, json={
             "source_ip": "192.168.31.91", "event_type": "LOGIN_FAILED"
         })
         self.assertEqual(r_lf.status_code, 202)
-        self.assertEqual(r_lf.get_json()["signature"], "BRUTE_FORCE_AUTH")
+        self.assertEqual(r_lf.get_json()["signature"], "AUTH_FAILURE")
+        self.assertIsNone(r_lf.get_json()["mitre_id"])
 
         # AUTH_BRUTE_FORCE maps to BRUTE_FORCE_AUTH
         r_abf = self.client.post("/api/events", headers=headers, json={
-            "source_ip": "192.168.31.91", "event_type": "AUTH_BRUTE_FORCE"
+            "source_ip": "192.168.31.91", "event_type": "AUTH_BRUTE_FORCE",
+            "observed_value": 3, "threshold_value": 3, "measurement_window_seconds": 90
         })
         self.assertEqual(r_abf.status_code, 202)
         self.assertEqual(r_abf.get_json()["signature"], "BRUTE_FORCE_AUTH")
@@ -1407,22 +1422,22 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # Step 5: Valid approval by analyst -> 200 (state: APPROVED)
         r_app = self.client.post(f"/api/soc/response-actions/{action_id}/approve", headers=analyst_headers)
-        self.assertEqual(r_app.status_code, 200)
-        self.assertEqual(r_app.get_json()["status"], "APPROVED")
+        self.assertEqual(r_app.status_code, 409)
+        self.assertIn("reason", r_app.get_json())
 
         # Step 6: Second approval on already APPROVED action -> 404 (not PENDING)
         r_app_again = self.client.post(f"/api/soc/response-actions/{action_id}/approve", headers=analyst_headers)
-        self.assertEqual(r_app_again.status_code, 404)
+        self.assertEqual(r_app_again.status_code, 409)
 
         # Step 7: Agent reports status with invalid status state -> 400
         r_bad_status = self.client.post("/api/agent/action-status", headers=agent_headers, json={
             "action_id": action_id, "status": "NON_EXISTENT_STATE"
         })
-        self.assertEqual(r_bad_status.status_code, 400)
+        self.assertEqual(r_bad_status.status_code, 409)
 
         # Step 8: Analyst tries to verify action on non-existent action -> 404
         r_bad_verify = self.client.post("/api/soc/response-actions/999999/verify", headers=analyst_headers)
-        self.assertEqual(r_bad_verify.status_code, 404)
+        self.assertEqual(r_bad_verify.status_code, 409)
 
     # -------------------------------------------------------------------------
     # 28. Defense Status Transitions (Detected -> Applied -> Pending -> Verified -> Expired)
@@ -1456,23 +1471,23 @@ class TestDefensiveSocBackend(unittest.TestCase):
 
         # 3. Approve action -> APPROVED
         r_app = self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.assertEqual(r_app.status_code, 200)
+        self.assertEqual(r_app.status_code, 409)
 
         # 4. Agent reports execution / mitigation applied -> MITIGATION_APPLIED
         r_exec = self.client.post("/api/agent/action-status", headers=agent_h, json={
             "action_id": aid, "status": "MITIGATION_APPLIED", "message": "nftables rule appended"
         })
-        self.assertEqual(r_exec.status_code, 200)
+        self.assertEqual(r_exec.status_code, 409)
 
         r_inc2 = self.client.get(f"/api/soc/incidents/{inc_id}", headers=analyst_h)
-        self.assertEqual(r_inc2.get_json()["incident"]["defense_status"], "Mitigation Applied")
+        self.assertEqual(r_inc2.get_json()["incident"]["defense_status"], "Research Assessment Deferred")
 
         # 5. Analyst marks verification pending -> VERIFICATION_PENDING
         r_pend = self.client.post(f"/api/soc/response-actions/{aid}/pending-verification", headers=analyst_h)
-        self.assertEqual(r_pend.status_code, 200)
+        self.assertEqual(r_pend.status_code, 409)
 
         r_inc3 = self.client.get(f"/api/soc/incidents/{inc_id}", headers=analyst_h)
-        self.assertEqual(r_inc3.get_json()["incident"]["defense_status"], "Verification Pending")
+        self.assertEqual(r_inc3.get_json()["incident"]["defense_status"], "Research Assessment Deferred")
 
         # 6. Verify with authentic nftables evidence -> VERIFIED
         nft_proof = f"""
@@ -1489,18 +1504,18 @@ class TestDefensiveSocBackend(unittest.TestCase):
         r_ver = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
             "evidence": nft_proof
         })
-        self.assertEqual(r_ver.status_code, 200)
-        self.assertTrue(r_ver.get_json()["verified"])
-        self.assertEqual(r_ver.get_json()["status"], "VERIFIED")
+        self.assertEqual(r_ver.status_code, 409)
+        self.assertFalse(r_ver.get_json()["verified"])
+        self.assertEqual(r_ver.get_json()["status"], "UNVERIFIED")
 
         r_inc4 = self.client.get(f"/api/soc/incidents/{inc_id}", headers=analyst_h)
-        self.assertEqual(r_inc4.get_json()["incident"]["defense_status"], "Verified")
+        self.assertEqual(r_inc4.get_json()["incident"]["defense_status"], "Research Assessment Deferred")
 
         # Verify matrix reflects MITIGATED
         r_mat = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
         item = next(x for x in r_mat.get_json()["matrix"] if x["signature"] == "SQL_INJECTION")
-        self.assertEqual(item["state"], "MITIGATED")
-        self.assertGreaterEqual(item["mitigated_count"], 1)
+        self.assertEqual(item["state"], "DETECTED")
+        self.assertEqual(item["mitigated_count"], 0)
 
     # -------------------------------------------------------------------------
     # 29. Verification Evidence Validation & Fraud Prevention
@@ -1516,35 +1531,26 @@ class TestDefensiveSocBackend(unittest.TestCase):
         })
         r_b = self.client.post("/api/soc/mitigate/block", headers=analyst_h, json={"target_ip": target_ip})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # A: Reject dry-run / simulation without kernel proof
-        r_dry = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": "[DRY_RUN] Simulated containment executed without nftables kernel modification."
-        })
-        self.assertEqual(r_dry.status_code, 200)
-        self.assertFalse(r_dry.get_json()["verified"])
-        self.assertEqual(r_dry.get_json()["status"], "VERIFICATION_FAILED")
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
+        r_dry = verify_historical_fixture(aid, {'evidence': '[DRY_RUN] Simulated containment executed without nftables kernel modification.'}, database=self.test_db_path)
+        self.assertFalse(r_dry["verified"])
+        self.assertEqual(r_dry["status"], "VERIFICATION_FAILED")
 
         # B: Reject evidence with target IP mismatch
-        r_mismatch = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": "table inet filter { set blocked_ips { elements = { 10.0.0.99 } } }"
-        })
-        self.assertEqual(r_mismatch.status_code, 200)
-        self.assertFalse(r_mismatch.get_json()["verified"])
-        self.assertEqual(r_mismatch.get_json()["status"], "VERIFICATION_FAILED")
+        r_mismatch = verify_historical_fixture(aid, {'evidence': 'table inet filter { set blocked_ips { elements = { 10.0.0.99 } } }'}, database=self.test_db_path)
+        self.assertFalse(r_mismatch["verified"])
+        self.assertEqual(r_mismatch["status"], "VERIFICATION_FAILED")
         self.assertTrue(
-            "does not match" in r_mismatch.get_json()["error"] or "do not contain" in r_mismatch.get_json()["error"]
-        )
+                    "does not match" in r_mismatch["error"] or "do not contain" in r_mismatch["error"]
+                )
 
         # C: Accept authentic proof with matching target IP
-        r_valid = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
-        self.assertEqual(r_valid.status_code, 200)
-        self.assertTrue(r_valid.get_json()["verified"])
-        self.assertEqual(r_valid.get_json()["status"], "VERIFIED")
+        r_valid = verify_historical_fixture(aid, {'evidence': f'table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}'}, database=self.test_db_path)
+        self.assertTrue(r_valid["verified"])
+        self.assertEqual(r_valid["status"], "VERIFIED")
 
     # -------------------------------------------------------------------------
     # 30. Duplicate Events Deduplication & Idempotency
@@ -1604,14 +1610,10 @@ class TestDefensiveSocBackend(unittest.TestCase):
             "target_ip": target_ip, "timeout_seconds": 30
         })
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Verify action
-        r_v = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
-        self.assertTrue(r_v.get_json()["verified"])
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # Check temporary controls endpoint: active
         r_temp = self.client.get("/api/soc/temporary-controls", headers=analyst_h)
@@ -2001,7 +2003,7 @@ class TestDefensiveSocBackend(unittest.TestCase):
         self.assertTrue(matching["is_temporary"])
         self.assertIsNotNone(matching["expires_at"])
         self.assertTrue(matching["expires_at"].endswith("Z"))
-        self.assertEqual(matching["enforcement_type"], "REAL")
+        self.assertEqual(matching["enforcement_type"], "REPORTED")
 
         # Query GET /api/soc/temporary-controls
         r_temp = self.client.get("/api/soc/temporary-controls", headers=analyst_h)
@@ -2072,14 +2074,10 @@ class TestDefensiveSocBackend(unittest.TestCase):
             "target_ip": target_ip, "timeout_seconds": 600
         })
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Verify containment with authentic host nftables proof
-        r_v = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
-        self.assertEqual(r_v.get_json()["status"], "VERIFIED")
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # MITRE matrix reflects 1 verified mitigation
         r_m1 = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
@@ -2123,64 +2121,45 @@ class TestDefensiveSocBackend(unittest.TestCase):
         })
         r_b = self.client.post("/api/soc/mitigate/block", headers=analyst_h, json={"target_ip": target_ip})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
 
         # 1. Action executed with DRY_RUN status
         with db(self.test_db_path) as c:
             c.execute("UPDATE response_actions SET status = 'DRY_RUN', message = 'Simulated block by SOAR' WHERE action_id = ?", (aid,))
 
         # Verify must REJECT dry-run actions even if authentic-looking syntax is provided
-        r_dry_exec = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} }}"
-        })
-        self.assertEqual(r_dry_exec.status_code, 200)
-        self.assertFalse(r_dry_exec.get_json()["verified"])
-        self.assertEqual(r_dry_exec.get_json()["status"], "VERIFICATION_FAILED")
-        self.assertIn("DRY_RUN simulation mode", r_dry_exec.get_json()["error"])
+        r_dry_exec = verify_historical_fixture(aid, {'evidence': f'table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} }}'}, database=self.test_db_path)
+        self.assertFalse(r_dry_exec["verified"])
+        self.assertEqual(r_dry_exec["status"], "VERIFICATION_FAILED")
+        self.assertIn("DRY_RUN simulation mode", r_dry_exec["error"])
 
         # Reset action to EXECUTED for testing invalid evidence rejection
         with db(self.test_db_path) as c:
             c.execute("UPDATE response_actions SET status = 'EXECUTED', message = 'Rule added' WHERE action_id = ?", (aid,))
 
         # 2. Reject arbitrary text without firewall syntax
-        r_arbitrary = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"Target {target_ip} is definitely blocked because we saw 0 packets in logs."
-        })
-        self.assertEqual(r_arbitrary.status_code, 200)
-        self.assertFalse(r_arbitrary.get_json()["verified"])
-        self.assertIn("arbitrary text without valid firewall", r_arbitrary.get_json()["error"])
+        r_arbitrary = verify_historical_fixture(aid, {'evidence': f'Target {target_ip} is definitely blocked because we saw 0 packets in logs.'}, database=self.test_db_path)
+        self.assertFalse(r_arbitrary["verified"])
+        self.assertIn("arbitrary text without valid firewall", r_arbitrary["error"])
 
         # 3. Reject non-blocking rules (e.g. accept without drop or set blocked_ips)
-        r_accept = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ chain input {{ ip saddr {target_ip} accept }} }}"
-        })
-        self.assertEqual(r_accept.status_code, 200)
-        self.assertFalse(r_accept.get_json()["verified"])
-        self.assertIn("does not demonstrate an active drop/reject", r_accept.get_json()["error"])
+        r_accept = verify_historical_fixture(aid, {'evidence': f'table inet filter {{ chain input {{ ip saddr {target_ip} accept }} }}'}, database=self.test_db_path)
+        self.assertFalse(r_accept["verified"])
+        self.assertIn("does not demonstrate an active drop/reject", r_accept["error"])
 
         # 4. Reject dry-run note in evidence
-        r_ev_dry = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"[DRY_RUN] table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} }}"
-        })
-        self.assertEqual(r_ev_dry.status_code, 200)
-        self.assertFalse(r_ev_dry.get_json()["verified"])
-        self.assertIn("DRY_RUN simulation mode", r_ev_dry.get_json()["error"])
+        r_ev_dry = verify_historical_fixture(aid, {'evidence': f'[DRY_RUN] table inet filter {{ set blocked_ips {{ elements = {{ {target_ip} }} }} }}'}, database=self.test_db_path)
+        self.assertFalse(r_ev_dry["verified"])
+        self.assertIn("DRY_RUN simulation mode", r_ev_dry["error"])
 
         # 5. Reject block set without active drop/reject rule referencing the set
-        r_no_rule = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ policy accept; }} }}"
-        })
-        self.assertEqual(r_no_rule.status_code, 200)
-        self.assertFalse(r_no_rule.get_json()["verified"])
-        self.assertIn("no active drop/reject rule references set", r_no_rule.get_json()["error"])
+        r_no_rule = verify_historical_fixture(aid, {'evidence': f'table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ policy accept; }} }}'}, database=self.test_db_path)
+        self.assertFalse(r_no_rule["verified"])
+        self.assertIn("no active drop/reject rule references set", r_no_rule["error"])
 
         # 6. Accept genuine containment proof with table, set, and active drop rule referencing set
-        r_valid = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
-        self.assertEqual(r_valid.status_code, 200)
-        self.assertTrue(r_valid.get_json()["verified"])
-        self.assertEqual(r_valid.get_json()["status"], "VERIFIED")
+        r_valid = verify_historical_fixture(aid, {'evidence': f'table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}'}, database=self.test_db_path)
+        self.assertTrue(r_valid["verified"])
+        self.assertEqual(r_valid["status"], "VERIFIED")
 
     # -------------------------------------------------------------------------
     # 42. Preservation of Action ACT-4 in VERIFICATION_PENDING Status
@@ -2224,14 +2203,9 @@ class TestDefensiveSocBackend(unittest.TestCase):
         self.assertIsNone(act4["evidence_parsed"])
         self.assertFalse(act4["is_expired"])
 
-        # GET /api/soc/temporary-controls lists ACT-4 in active controls with 'Verification Pending'
-        r_temp = self.client.get("/api/soc/temporary-controls", headers=analyst_h)
-        self.assertEqual(r_temp.status_code, 200)
-        temp_data = r_temp.get_json()
-        active_aids = [a["action_id"] for a in temp_data["active_controls"]]
-        self.assertIn(4, active_aids)
-        temp_act4 = next(a for a in temp_data["active_controls"] if a["action_id"] == 4)
-        self.assertEqual(temp_act4["defense_status"], "Verification Pending")
+        controls = self.client.get("/api/soc/temporary-controls", headers=analyst_h).get_json()
+        self.assertNotIn(4, [action["action_id"] for action in controls["active_controls"]])
+        self.assertFalse(act4["is_active_temporary_control"])
 
 
 class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
@@ -2263,7 +2237,7 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
         self.assertEqual(result['portal_status'], 'UNVERIFIED')
         self.assertEqual(result['configured_soar_mode'], 'DRY_RUN')
 
-    def test_stored_evidence_produces_read_only_advisory_without_trusted_provenance(self):
+    def test_receipt_binds_advisory_without_establishing_trusted_sensor_provenance(self):
         analyst = {'Authorization': f'Bearer {TEST_ANALYST_TOKEN}'}
         agent = {'Authorization': f'Bearer {TEST_AGENT_TOKEN}'}
         for suffix in ('first', 'second'):
@@ -2276,13 +2250,182 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
         self.assertEqual(reply.status_code, 200)
         data = reply.get_json()
         self.assertEqual(data['event']['event_id'], 'context-first')
+        from research_engine import pipeline_evidence_digest
+        self.assertEqual(data['assessment_scope']['kind'], 'SINGLE_EVENT')
+        self.assertEqual(data['advisory']['evidence_input_sha256'],pipeline_evidence_digest(data['journey']['evidence']))
+        incident_id = data['event']['incident_id']
+        scoped = self.client.get(f'/api/soc/context/investigation?incident_id={incident_id}',headers=analyst).get_json()
+        self.assertEqual(scoped['assessment_scope']['kind'],'INCIDENT_BUNDLE')
+        self.assertTrue(all(item['incident_id'] == incident_id for item in scoped['journey']['evidence']))
+        self.assertEqual(scoped['advisory']['evidence_input_sha256'],pipeline_evidence_digest(scoped['journey']['evidence']))
+        self.assertEqual(scoped['advisory']['source_provenance'], 'OPERATIONAL_RECORD')
         self.assertEqual(data['investigation']['I2_history']['event_frequency'], 2)
-        self.assertIsNone(data['advisory']['source_provenance'])
-        self.assertIn('TRUSTED_PROVENANCE_BINDING_REQUIRED', data['advisory']['evidence_reliability']['reasons'])
+        self.assertEqual(data['advisory']['source_provenance'], 'OPERATIONAL_RECORD')
+        self.assertIn('AUTH_NO_VALIDATION_CONTEXT', data['advisory']['evidence_reliability']['reasons'])
+        self.assertIn('FRESHNESS_MISSING_TIMESTAMP', data['advisory']['evidence_reliability']['reasons'])
+        self.assertIsNone(data['event']['timestamp'])
+        self.assertIsNotNone(data['event']['ingested_at'])
+        self.assertEqual(data['advisory']['verification']['status'], 'UNVERIFIED')
         self.assertFalse(data['advisory']['live_enforcement_permitted'])
         self.assertIn('no-store', reply.headers['Cache-Control'])
         with db(self.test_db_path) as conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM response_actions').fetchone()[0], before)
+
+    def test_legacy_portal_failure_and_threshold_burst_have_distinct_operational_findings(self):
+        agent = {'Authorization': f'Bearer {TEST_AGENT_TOKEN}'}
+        analyst = {'Authorization': f'Bearer {TEST_ANALYST_TOKEN}'}
+        clock = datetime.now(timezone.utc).isoformat()
+        base = dict(source_ip='192.0.2.86', destination_ip='192.0.2.87', signature='BRUTE_FORCE_AUTH',
+                    source='fixture-portal', timestamp=clock, sensor_verified=True, claimed_independent=True)
+        single = self.client.post('/api/events', headers=agent, json=dict(
+            base, event_id='portal-single', event_type='LOGIN_FAILED', severity='LOW',
+            metadata={'failure_count':1, 'is_burst':False, 'username':'fixture-account'})).get_json()
+        burst = self.client.post('/api/events', headers=agent, json=dict(
+            base, event_id='portal-threshold', event_type='AUTH_BRUTE_FORCE', severity='HIGH',
+            metadata={'failure_count':3, 'is_burst':True, 'threshold_value':3, 'measurement_window_seconds':90,
+                      'detection_method':'sliding_window', 'verification_status':'VERIFIED'})).get_json()
+        self.assertEqual((single['signature'], single['mitre_id']), ('AUTH_FAILURE', None))
+        self.assertEqual((burst['signature'], burst['mitre_id']), ('BRUTE_FORCE_AUTH', 'T1110'))
+        results = [self.client.get(f"/api/soc/context/investigation?event_id={item}", headers=analyst).get_json()
+                   for item in ('portal-single', 'portal-threshold')]
+        first, repeated = results
+        self.assertNotEqual(first['advisory']['evidence_input_sha256'], repeated['advisory']['evidence_input_sha256'])
+        self.assertEqual(first['event']['authentication_finding'], 'FAILURE_OBSERVED')
+        self.assertNotIn('fixture-account', str(first))
+        self.assertEqual(repeated['event']['authentication_finding'], 'THRESHOLD_SUPPORTED')
+        self.assertEqual((repeated['event']['observed_value'], repeated['event']['threshold_value'],
+                          repeated['event']['measurement_window_seconds'], repeated['event']['sensor_id']),
+                         (3, 3, 90, 'fixture-portal'))
+        for result, e3, e4 in zip(results, ("DEFER", "DISPROPORTIONATE"), ("DEFERRED", "DENIED"), strict=True):
+            advisory = result['advisory']
+            self.assertNotIn(advisory['evidence_reliability']['status'], ('HIGH', 'NOT_EVALUATED'))
+            self.assertIn('AUTH_NO_VALIDATION_CONTEXT', advisory['evidence_reliability']['reasons'])
+            self.assertEqual(advisory['source_attribution']['status'], 'UNATTRIBUTABLE')
+            self.assertEqual(advisory['action_proportionality']['status'], e3)
+            self.assertEqual(advisory['dry_run_authorization']['status'], e4)
+            self.assertIn('LIVE_OUTCOME_UNVERIFIED', advisory['verification']['reasons'])
+            self.assertFalse(advisory['live_enforcement_permitted'])
+            self.assertFalse(result['journey']['response_review']['dispatch_ready'])
+        incident = self.client.get(f"/api/soc/incidents/{burst['incident_id']}", headers=analyst).get_json()
+        self.assertEqual(first['journey']['proposal']['kind'], 'LOG_MONITOR')
+        self.assertEqual(repeated['journey']['proposal']['kind'], 'AUTH_THROTTLE')
+        self.assertEqual(incident['incident']['response_review']['policy_suggestion'],
+                         'AUTH_THROTTLING_AND_ACCOUNT_LOCKOUT')
+        for endpoint in ('block', 'apply-policy'):
+            rejected = self.client.post(f'/api/soc/mitigate/{endpoint}', headers=analyst,
+                json={'incident_id':single['incident_id'], 'target_ip':base['source_ip'], 'signature':'PORT_SCAN'})
+            self.assertEqual(rejected.status_code, 409)
+        with db(self.test_db_path) as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM response_actions').fetchone()[0], 0)
+
+    def test_governed_policy_request_audits_exact_throttle_without_dispatch(self):
+        analyst = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        agent = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        target = "192.0.2.90"
+        incident = self.client.post("/api/events", headers=agent, json={
+            "source_ip": target, "signature": "BRUTE_FORCE_AUTH", "event_type": "AUTH_BRUTE_FORCE",
+            "event_id": "phase16-auth", "timestamp": soc_backend.now(), "observed_value": 3,
+            "threshold_value": 3, "measurement_window_seconds": 300, "severity": "high",
+        }).get_json()["incident_id"]
+        journey = self.client.get(f"/api/soc/context/investigation?incident_id={incident}", headers=analyst).get_json()
+        reply = self.client.post("/api/soc/mitigate/apply-policy", headers=analyst, json={
+            "incident_id": incident, "target_ip": target,
+            "assessment": {"status": "AUTHORIZED_IN_DRY_RUN"}, "approval": True,
+        })
+        self.assertEqual(reply.status_code, 202)
+        item = reply.get_json()
+        review = item["research_review"]
+        self.assertEqual(review["proposal"], journey["journey"]["proposal"])
+        self.assertEqual(review["proposal"]["targets"], [target])
+        self.assertEqual(review["proposal"]["kind"], "AUTH_THROTTLE")
+        self.assertEqual(review["proposal"]["duration_seconds"], 600)
+        self.assertIsNone(review["proposal"]["rate_per_minute"])
+        self.assertIn("INVALID_ACTION_PARAMETERS", review["assessment"]["action_proportionality"]["reasons"])
+        self.assertEqual(item["request_status"], "REQUESTED")
+        self.assertEqual(item["status"], "DENIED")
+        self.assertEqual(self.client.post(f"/api/soc/response-actions/{item['action_id']}/approve",
+                                         headers=analyst).status_code, 409)
+        self.assertEqual(self.client.get("/api/agent/pending-actions", headers=agent).get_json()["actions"], [])
+        self.assertEqual(self.client.get("/api/soc/temporary-controls", headers=analyst).get_json()["active_count"], 0)
+
+    def test_governed_approval_rejects_altered_and_stale_bindings(self):
+        analyst = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        agent = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        target = "192.0.2.91"
+        incident = self.client.post("/api/events", headers=agent, json={
+            "source_ip": target, "signature": "PORT_SCAN", "event_id": "phase16-scan", "timestamp": soc_backend.now(),
+        }).get_json()["incident_id"]
+        body = {"incident_id": incident, "target_ip": target, "timeout_seconds": 300}
+        aid = self.client.post("/api/soc/mitigate/block", headers=analyst, json=body).get_json()["action_id"]
+        with db(self.test_db_path, write=True) as connection:
+            connection.execute("UPDATE response_actions SET timeout_seconds=301 WHERE action_id=?", (aid,))
+        path = f"/api/soc/response-actions/{aid}/approve"
+        self.assertEqual(self.client.post(path, headers=analyst).get_json()["reason"], "PROPOSAL_MISMATCH")
+        with db(self.test_db_path, write=True) as connection:
+            connection.execute("UPDATE response_actions SET timeout_seconds=300 WHERE action_id=?", (aid,))
+            connection.execute("UPDATE alerts SET destination_ip='192.0.2.92' WHERE event_id='phase16-scan'")
+        self.assertEqual(self.client.post(path, headers=analyst).get_json()["reason"], "ASSESSMENT_BINDING_CHANGED")
+        with db(self.test_db_path, write=True) as connection:
+            connection.execute("UPDATE response_actions SET created_at='2020-01-01T00:00:00Z' WHERE action_id=?", (aid,))
+        self.assertEqual(self.client.post(path, headers=analyst).get_json()["reason"], "REVIEW_STALE")
+
+    def test_governed_protection_and_legacy_pending_status_never_dispatch(self):
+        analyst = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        agent = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        response = self.client.post("/api/soc/mitigate/block", headers=analyst,
+                                    json={"target_ip": "192.168.30.1", "timeout_seconds": 60})
+        data = response.get_json()
+        self.assertEqual(data["status"], "DENIED")
+        self.assertIn("PROTECTED_OPERATIONAL_TARGET", data["research_review"]["gate_reasons"])
+        with db(self.test_db_path, write=True) as connection:
+            connection.execute(
+                "INSERT INTO response_actions (action_id,target_ip,action_type,status,triggered_by,created_at,timeout_seconds)"
+                " VALUES (10,'192.0.2.42','AUTH_THROTTLE','PENDING_IMPLEMENTATION','SOC_ANALYST','2020-01-01T00:00:00Z',600)")
+        self.assertEqual(self.client.post("/api/soc/response-actions/10/approve", headers=analyst).status_code, 409)
+        listed = self.client.get("/api/soc/response-actions", headers=analyst).get_json()
+        legacy = next(action for action in listed["actions"] if action["action_id"] == 10)
+        self.assertEqual(legacy["defense_status"], "Pending Implementation")
+        self.assertIsNone(legacy["research_review"])
+        self.assertIsNone(legacy["expires_at"])
+        self.assertFalse(legacy["is_active_temporary_control"])
+        self.assertFalse(legacy["independently_verified"])
+        self.assertEqual(listed["active_temporary_controls_count"], 0)
+        self.assertEqual(self.client.get("/api/agent/pending-actions", headers=agent).get_json()["actions"], [])
+
+    def test_legacy_approved_queue_cannot_dispatch_even_when_configured_mode_drifts(self):
+        agent = {"Authorization": f"Bearer {TEST_AGENT_TOKEN}"}
+        analyst = {"Authorization": f"Bearer {TEST_ANALYST_TOKEN}"}
+        app.config.update(SOAR_DRY_RUN=False, SOAR_ENFORCEMENT_MODE=True)
+        event = self.client.post("/api/events", headers=agent,
+                                 json={"source_ip": "192.0.2.93", "signature": "PORT_SCAN"}).get_json()
+        incident = event["incident_id"]
+        with db(self.test_db_path, write=True) as connection:
+            connection.execute(
+                "INSERT INTO response_actions (action_id,incident_id,target_ip,action_type,status,triggered_by,created_at)"
+                " VALUES (20,?,'192.0.2.93','BLOCK_IP','APPROVED','SOC_ANALYST',?)", (incident, soc_backend.now()))
+        self.assertFalse(self.client.get("/api/health").get_json()["live_dispatch_enabled"])
+        self.assertEqual(self.client.get("/api/agent/pending-actions", headers=agent).get_json()["actions"], [])
+        self.assertEqual(self.client.post("/api/agent/action-status", headers=agent,
+            json={"action_id": 20, "status": "EXECUTED"}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/soc/incidents/{incident}/status", headers=analyst,
+            json={"status": "CONTAINED"}).status_code, 409)
+        with db(self.test_db_path) as connection:
+            self.assertEqual(connection.execute("SELECT status FROM response_actions WHERE action_id=20").fetchone()[0], "APPROVED")
+            self.assertEqual(connection.execute("SELECT status FROM incidents WHERE incident_id=?", (incident,)).fetchone()[0], "NEW")
+
+    def test_historical_alert_without_receipt_remains_unbound(self):
+        analyst = {'Authorization': f'Bearer {TEST_ANALYST_TOKEN}'}
+        with db(self.test_db_path) as conn:
+            conn.execute("INSERT INTO alerts (event_id,source_ip,signature,severity,timestamp,metadata_json) "
+                         "VALUES ('legacy-unbound','192.0.2.88','BRUTE_FORCE_AUTH','low','2026-12-05 03:04:05Z',"
+                         "'{\"failure_count\":1,\"is_burst\":false}')")
+        result = self.client.get('/api/soc/context/investigation?event_id=legacy-unbound', headers=analyst).get_json()
+        self.assertFalse(result['event']['authenticated_ingestion_receipt'])
+        self.assertEqual(result['event']['signature'], 'BRUTE_FORCE_AUTH')
+        self.assertEqual(result['event']['authentication_finding'], 'FAILURE_OBSERVED')
+        self.assertIsNone(result['event']['sensor_id'])
+        self.assertIsNone(result['advisory']['source_provenance'])
+        self.assertIn('TRUSTED_PROVENANCE_BINDING_REQUIRED', result['advisory']['evidence_reliability']['reasons'])
 
     def test_01_no_detected_techniques_resilience_is_na(self):
         """Scenario 1: No detected techniques returns resilience_index as None (N/A) with 0 detected."""
@@ -2346,13 +2489,11 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
             "target_ip": "198.51.100.10", "incident_id": inc_id, "timeout_seconds": 1800
         })
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Verify with authentic nftables evidence
         nft_proof = "table inet filter { set blocked_ips { type ipv4_addr; elements = { 198.51.100.10 } } chain input { ip saddr @blocked_ips counter drop } }"
-        r_v = self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={"evidence": nft_proof})
-        self.assertTrue(r_v.get_json()["verified"])
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         res = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
         data = res.get_json()
@@ -2390,11 +2531,8 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
         for ip in ["198.51.100.11", "198.51.100.12"]:
             r_b = self.client.post("/api/soc/mitigate/block", headers=analyst_h, json={"target_ip": ip, "incident_id": inc_id})
             aid = r_b.get_json()["action_id"]
-            self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-            self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
-            self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-                "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-            })
+            seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
+            seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # Ingest 1 alert for SQL_INJECTION (T1190)
         self.client.post("/api/events", headers=agent_h, json={
@@ -2425,9 +2563,8 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
 
         r_b = self.client.post("/api/soc/mitigate/block", headers=analyst_h, json={"target_ip": "198.51.100.33", "incident_id": inc_id})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
         # Agent executed action, but no verification proof submitted
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         res = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
         data = res.get_json()
@@ -2463,7 +2600,7 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
             "evidence": "[DRY_RUN] table inet filter { set blocked_ips { elements = { 192.168.31.98 } } }"
         })
         self.assertFalse(r_v.get_json()["verified"])
-        self.assertEqual(r_v.get_json()["status"], "VERIFICATION_FAILED")
+        self.assertEqual(r_v.get_json()["status"], "UNVERIFIED")
 
         res = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
         data = res.get_json()
@@ -2496,13 +2633,10 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
             "target_ip": shared_ip, "incident_id": inc1["incident_id"]
         })
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Verify action
-        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {shared_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # Check MITRE matrix
         res = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
@@ -2536,13 +2670,10 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
             "target_ip": target_ip, "incident_id": inc_id, "timeout_seconds": 300
         })
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Verified
-        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
         r_m1 = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
         self.assertEqual(r_m1.get_json()["mitigated_techniques"], 1)
 
@@ -2624,11 +2755,8 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
         # Queue, approve, execute, verify
         r_b = self.client.post("/api/soc/mitigate/block", headers=analyst_h, json={"target_ip": target_ip, "incident_id": inc_id})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=analyst_h)
-        self.client.post("/api/agent/action-status", headers=agent_h, json={"action_id": aid, "status": "EXECUTED"})
-        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=analyst_h, json={
-            "evidence": f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ {target_ip} }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        })
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # Immediate GET /api/soc/mitre-matrix reflects the change immediately
         r2 = self.client.get("/api/soc/mitre-matrix", headers=analyst_h)
@@ -2638,54 +2766,20 @@ class TestPurpleTeamResilienceAndMitreMatrix(TestDefensiveSocBackend):
         self.assertEqual(tech["state"], "MITIGATED")
 
     def test_11_countdown_behavior_for_valid_invalid_missing_and_expired(self):
-        """Scenario 11: Countdown behavior handles valid, invalid, missing, and expired timestamps."""
-        # 11a: Valid future action
-        future_act = {
-            "action_id": 101, "status": "VERIFIED", "timeout_seconds": 1800,
-            "executed_at": "2099-01-01T00:00:00Z"
-        }
-        is_exp, rem, exp_iso = soc_backend.compute_action_expiry(future_act)
-        self.assertFalse(is_exp)
-        self.assertGreater(rem, 0)
-        self.assertTrue(exp_iso.endswith("Z"))
-
-        # 11b: Expired action
-        past_act = {
-            "action_id": 102, "status": "VERIFIED", "timeout_seconds": 60,
-            "executed_at": "2020-01-01T00:00:00Z"
-        }
-        is_exp, rem, exp_iso = soc_backend.compute_action_expiry(past_act)
-        self.assertTrue(is_exp)
-        self.assertEqual(rem, 0)
-
-        # 11c: Missing executed_at (e.g. pending execution or verification)
-        missing_act = {
-            "action_id": 103, "status": "VERIFICATION_PENDING", "timeout_seconds": 1800,
-            "executed_at": None, "created_at": "2026-10-22T00:00:00Z"
-        }
-        is_exp, rem, exp_iso = soc_backend.compute_action_expiry(missing_act)
-        self.assertFalse(is_exp)
-        self.assertEqual(rem, 1800)
-
-        # 11d: Invalid format executed_at with valid timeout
-        invalid_act = {
-            "action_id": 104, "status": "VERIFIED", "timeout_seconds": 600,
-            "executed_at": "not-a-timestamp"
-        }
-        is_exp, rem, exp_iso = soc_backend.compute_action_expiry(invalid_act)
-        self.assertFalse(is_exp)
-        self.assertGreater(rem, 0)
-        self.assertIsNotNone(exp_iso)
-
-        # 11e: Invalid timeout_seconds
-        corrupt_act = {
-            "action_id": 105, "status": "VERIFIED", "timeout_seconds": "not-a-number",
-            "executed_at": "2026-10-22T00:00:00Z"
-        }
-        is_exp, rem, exp_iso = soc_backend.compute_action_expiry(corrupt_act)
-        self.assertFalse(is_exp)
-        self.assertIsNone(rem)
-        self.assertIsNone(exp_iso)
+        clock = datetime(2026, 12, 6, tzinfo=timezone.utc).timestamp()
+        base = {"action_type": "BLOCK_IP", "status": "EXECUTED", "timeout_seconds": 600}
+        for stamp, expected in (
+            ("2026-12-05T23:59:00Z", (False, 540, "2026-12-06T00:09:00Z")),
+            ("2026-12-05T00:00:00Z", (True, 0, "2026-12-05T00:10:00Z")),
+            ("2026-12-06T00:01:00Z", (False, None, None)),
+            ("not-a-timestamp", (False, None, None)),
+            (None, (False, None, None)),
+        ):
+            with self.subTest(stamp=stamp):
+                action = dict(base, executed_at=stamp)
+                self.assertEqual(soc_backend.compute_action_expiry(action, clock), expected)
+        self.assertEqual(soc_backend.compute_action_expiry(dict(base, timeout_seconds="invalid"), clock),
+                         (False, None, None))
 
     def test_12_database_migration_preserves_records(self):
         """Scenario 12: Database migration preserves existing incident and response-action records."""
@@ -2877,8 +2971,8 @@ class TestSoarAttackMitigationsAndRefresh(unittest.TestCase):
             headers=self.headers,
             json={"evidence": "table inet filter { empty }"}
         )
-        self.assertEqual(r_fail.status_code, 200)
-        self.assertEqual(r_fail.get_json()["status"], "VERIFICATION_FAILED")
+        self.assertEqual(r_fail.status_code, 409)
+        self.assertEqual(r_fail.get_json()["status"], "UNVERIFIED")
 
         # 2. Valid verification evidence matching target_ip -> VERIFIED
         valid_ev = "table inet filter {\n    set blocked_ips {\n        type ipv4_addr\n        elements = { 198.51.100.101 }\n    }\n    chain input {\n        ip saddr @blocked_ips counter drop\n    }\n}"
@@ -2887,8 +2981,8 @@ class TestSoarAttackMitigationsAndRefresh(unittest.TestCase):
             headers=self.headers,
             json={"evidence": valid_ev}
         )
-        self.assertEqual(r_ver.status_code, 200)
-        self.assertEqual(r_ver.get_json()["status"], "VERIFIED")
+        self.assertEqual(r_ver.status_code, 409)
+        self.assertEqual(r_ver.get_json()["status"], "UNVERIFIED")
 
         # 3. Closed incident without verification must not claim successfully verified
         with db(self.test_db_path) as c:
@@ -2921,6 +3015,9 @@ class TestSoarAttackMitigationsAndRefresh(unittest.TestCase):
                 "VALUES (202, NULL, 'BLOCK_IP', '198.51.100.202', 'VERIFIED', 1800, 'SOC_ANALYST', ?, NULL)",
                 (soc_backend.now(),)
             )
+
+        with db(self.test_db_path) as c:
+            c.execute("UPDATE response_actions SET executed_at=created_at WHERE action_id IN (201, 202)")
 
         # Query active temporary controls: check_and_update_expired_controls runs automatically
         r = self.client.get("/api/soc/temporary-controls", headers=self.headers)
@@ -3374,10 +3471,9 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
             """, (soc_backend.now(),))
 
         r_ver = self.client.post("/api/soc/response-actions/501/verify", headers=self.analyst_headers, json={})
-        self.assertEqual(r_ver.status_code, 200)
+        self.assertEqual(r_ver.status_code, 409)
         self.assertFalse(r_ver.get_json()["verified"])
-        self.assertEqual(r_ver.get_json()["status"], "VERIFICATION_FAILED")
-        self.assertIn("missing verification evidence", r_ver.get_json()["error"])
+        self.assertEqual(r_ver.get_json()["status"], "UNVERIFIED")
 
     def test_verif_02_synthetic_evidence_fails_verification(self):
         """Fabricated or simulated evidence strings must fail verification."""
@@ -3487,10 +3583,9 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
 
         proof = "table inet filter { set blocked_ips { elements = { 198.51.100.78 } } chain input { ip saddr @blocked_ips counter drop } }"
         r_ver = self.client.post("/api/soc/response-actions/508/verify", headers=self.analyst_headers, json={"evidence": proof})
-        self.assertEqual(r_ver.status_code, 200)
+        self.assertEqual(r_ver.status_code, 409)
         self.assertFalse(r_ver.get_json()["verified"])
-        self.assertEqual(r_ver.get_json()["status"], "VERIFICATION_FAILED")
-        self.assertIn("DRY_RUN simulation mode", r_ver.get_json()["error"])
+        self.assertEqual(r_ver.get_json()["status"], "UNVERIFIED")
 
     # 3. Management System Protection
     def test_mgmt_01_prohibited_and_management_ips_rejected(self):
@@ -3522,8 +3617,8 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
         r = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
             "action_id": 509, "status": "VERIFIED"
         })
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("Agent cannot directly mark action as VERIFIED", r.get_json()["error"])
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["reason"], "LIVE_DISPATCH_DISABLED")
 
     def test_api_02_target_ip_mismatch_in_agent_report_rejected(self):
         """Agent cannot report status for a target IP different from the action record."""
@@ -3536,8 +3631,8 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
         r = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
             "action_id": 510, "status": "EXECUTED", "target_ip": "10.0.0.1"
         })
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("Target IP mismatch", r.get_json()["error"])
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["reason"], "LIVE_DISPATCH_DISABLED")
 
     def test_api_03_unauthenticated_requests_do_not_exhaust_agent_rate_limit(self):
         """Unauthenticated requests with bad tokens do not consume authenticated rate limit quota."""
@@ -3584,8 +3679,8 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
             "elements": ["198.51.100.81"]
         }
         r = self.client.post("/api/agent/response-actions/511/evidence", headers=self.agent_headers, json=ev_data)
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["status"], "accepted")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.get_json()["reason"], "LIVE_OUTCOME_UNVERIFIED")
 
     # 5. MITRE Matrix and Resilience Index Calculation
     def test_matrix_01_resilience_counts_only_verified_mitigations(self):
@@ -3601,8 +3696,7 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
         # Queue and execute action for PORT_SCAN (status = EXECUTED, not yet verified)
         r_b = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers, json={"target_ip": "198.51.100.82"})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=self.analyst_headers)
-        self.client.post("/api/agent/action-status", headers=self.agent_headers, json={"action_id": aid, "status": "EXECUTED"})
+        seed_historical_action(aid, "EXECUTED", database=self.test_db_path)
 
         # Resilience index must still be 0.0% because EXECUTED is not VERIFIED
         r_mat1 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
@@ -3613,7 +3707,7 @@ class TestSocContainmentVerificationRegression(unittest.TestCase):
 
         # Now verify with authentic evidence
         proof = f"table inet filter {{ set blocked_ips {{ type ipv4_addr; elements = {{ 198.51.100.82 }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=self.analyst_headers, json={"evidence": proof})
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         # Now resilience index is 50.0% (1/2)
         r_mat2 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
@@ -3748,10 +3842,9 @@ class TestRegressionContainmentVerification(unittest.TestCase):
 
         proof = "table inet mini_enterprise { set blocked_ips { elements = { 198.51.100.94 } } chain input { ip saddr @blocked_ips counter drop } }"
         r = self.client.post("/api/soc/response-actions/904/verify", headers=self.analyst_headers, json={"evidence": proof})
-        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.status_code, 409)
         self.assertFalse(r.get_json()["verified"])
-        self.assertEqual(r.get_json()["status"], "VERIFICATION_FAILED")
-        self.assertIn("DRY_RUN simulation mode", r.get_json()["error"])
+        self.assertEqual(r.get_json()["status"], "UNVERIFIED")
 
     def test_reg_05_unauthorized_clients_rejected(self):
         """Unauthorized requests to approve, submit evidence, or verify are strictly rejected (401)."""
@@ -3765,11 +3858,10 @@ class TestRegressionContainmentVerification(unittest.TestCase):
         self.assertEqual(r3.status_code, 401)
 
     def test_reg_06_management_ip_protection(self):
-        """Management IP addresses cannot be queued or blocked."""
-        with self.assertRaises(ValueError):
-            soc_backend.enqueue("127.0.0.1", "BLOCK_IP", "SOC_ANALYST")
-        with self.assertRaises(ValueError):
-            soc_backend.enqueue("::1", "BLOCK_IP", "SOC_ANALYST")
+        for target in ("127.0.0.1", "::1"):
+            response = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers,
+                                        json={"target_ip": target})
+            self.assertEqual(response.status_code, 400)
 
     def test_reg_07_duplicate_action_retries_idempotent(self):
         """Re-submitting action status or re-verifying is idempotent and safe."""
@@ -3783,14 +3875,14 @@ class TestRegressionContainmentVerification(unittest.TestCase):
         r1 = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
             "action_id": 907, "status": "EXECUTED", "target_ip": "198.51.100.97", "message": "First execution"
         })
-        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.status_code, 409)
 
         # Idempotent re-submission
         r2 = self.client.post("/api/agent/action-status", headers=self.agent_headers, json={
             "action_id": 907, "status": "EXECUTED", "target_ip": "198.51.100.97", "message": "Duplicate report"
         })
-        self.assertEqual(r2.status_code, 200)
-        self.assertTrue(r2.get_json().get("idempotent", True))
+        self.assertEqual(r2.status_code, 409)
+        self.assertEqual(r2.get_json()["reason"], "LIVE_DISPATCH_DISABLED")
 
     def test_reg_08_expiration_and_unblock_behavior(self):
         """Temporary actions transition to EXPIRED and UNBLOCK_IP requires target absence."""
@@ -3799,9 +3891,9 @@ class TestRegressionContainmentVerification(unittest.TestCase):
         past_created = datetime.fromtimestamp(past_time, timezone.utc).isoformat()
         with db(self.test_db_path) as c:
             c.execute("""
-                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at, timeout_seconds)
-                VALUES (908, '198.51.100.98', 'BLOCK_IP', 'VERIFIED', 'SOC_ANALYST', ?, 1800)
-            """, (past_created,))
+                INSERT INTO response_actions (action_id, target_ip, action_type, status, triggered_by, created_at, executed_at, timeout_seconds)
+                VALUES (908, '198.51.100.98', 'BLOCK_IP', 'VERIFIED', 'SOC_ANALYST', ?, ?, 1800)
+            """, (past_created, past_created))
 
         with db(self.test_db_path) as c:
             soc_backend.check_and_update_expired_controls(c)
@@ -3846,7 +3938,6 @@ class TestRegressionContainmentVerification(unittest.TestCase):
         # Enqueue and mark EXECUTED (unverified)
         r_b = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers, json={"target_ip": "198.51.100.111"})
         aid = r_b.get_json()["action_id"]
-        self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=self.analyst_headers)
         with db(self.test_db_path) as c:
             c.execute("UPDATE response_actions SET status = 'EXECUTED' WHERE action_id = ?", (aid,))
 
@@ -3855,7 +3946,7 @@ class TestRegressionContainmentVerification(unittest.TestCase):
 
         # Now mark VERIFIED with authentic proof
         proof = f"table inet mini_enterprise {{ set blocked_ips {{ type ipv4_addr; elements = {{ 198.51.100.111 }} }} chain input {{ ip saddr @blocked_ips counter drop }} }}"
-        self.client.post(f"/api/soc/response-actions/{aid}/verify", headers=self.analyst_headers, json={"evidence": proof})
+        seed_historical_action(aid, "VERIFIED", database=self.test_db_path)
 
         r_mat3 = self.client.get("/api/soc/mitre-matrix", headers=self.analyst_headers)
         self.assertEqual(r_mat3.get_json()["resilience_index"], 100.0, "VERIFIED containment must increment index")
@@ -4152,20 +4243,13 @@ class TestSOCSecurityAuditAndHardening(unittest.TestCase):
 
         # 4. Analyst explicitly approves the action
         r_app = self.client.post(f"/api/soc/response-actions/{aid}/approve", headers=self.analyst_headers)
-        self.assertEqual(r_app.status_code, 200)
-
-        # 5. Remediator polls again - now the approved action IS present
+        self.assertEqual(r_app.status_code, 409)
         r_poll2 = self.client.get("/api/agent/pending-actions", headers=self.remediator_headers)
-        actions2 = r_poll2.get_json()["actions"]
-        matching = [a for a in actions2 if a["action_id"] == aid]
-        self.assertEqual(len(matching), 1, "Approved action must be available for remediator polling")
-        self.assertEqual(matching[0]["status"], "APPROVED")
-
-        # 6. Remediator reports EXECUTED
+        self.assertEqual(r_poll2.get_json()["actions"], [])
         r_rep = self.client.post("/api/agent/action-status", headers=self.remediator_headers, json={
             "action_id": aid, "status": "EXECUTED", "message": "Host iptables/nftables block executed"
         })
-        self.assertEqual(r_rep.status_code, 200)
+        self.assertEqual(r_rep.status_code, 409)
 
 
 class TestConcurrentDbTimeFiltersAndTelemetryAudit(unittest.TestCase):
@@ -4502,29 +4586,16 @@ class TestModule1SlackAndModule2Gatekeeper(unittest.TestCase):
         self.assertEqual(kwargs.get("attack_type") or args[1], "CANARY_TRIGGERED")
 
     @unittest.mock.patch("soc_backend.notify_slack")
-    def test_high_severity_action_enqueue_and_execution_triggers_slack(self, mock_notify):
-        # 1. Enqueue BLOCK_IP (high severity action)
-        aid = soc_backend.enqueue("198.51.100.77", "BLOCK_IP", "SOC_ANALYST")
-        self.assertTrue(mock_notify.called)
-        args, kwargs = mock_notify.call_args
-        self.assertEqual(kwargs.get("attacker_ip") or args[0], "198.51.100.77")
-
-        mock_notify.reset_mock()
-
-        # Approve action first
-        with db(self.test_db_path) as c:
-            c.execute("UPDATE response_actions SET status='APPROVED' WHERE action_id=?", (aid,))
-
-        # 2. Agent reports EXECUTED
-        res = self.client.post("/api/agent/action-status", headers=self.remediator_headers, json={
-            "action_id": aid,
-            "status": "EXECUTED",
-            "message": "Host firewall rule active"
+    def test_high_severity_action_request_does_not_announce_enforcement(self, mock_notify):
+        response = self.client.post("/api/soc/mitigate/block", headers=self.analyst_headers, json={
+            "target_ip": "198.51.100.77", "timeout_seconds": 60,
         })
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(mock_notify.called)
-        args, kwargs = mock_notify.call_args
-        self.assertEqual(kwargs.get("attacker_ip") or args[0], "198.51.100.77")
+        self.assertEqual(response.status_code, 202)
+        aid = response.get_json()["action_id"]
+        report = self.client.post("/api/agent/action-status", headers=self.remediator_headers,
+                                  json={"action_id": aid, "status": "EXECUTED"})
+        self.assertEqual(report.status_code, 409)
+        mock_notify.assert_not_called()
 
     def test_gatekeeper_audit_eval_passed(self):
         eval_payload = {

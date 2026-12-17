@@ -18,6 +18,7 @@ class SourceProvenance(StrEnum):
     SYNTHETIC = "SYNTHETIC"
     PUBLIC_DATASET = "PUBLIC_DATASET"
     LIVE_LAB = "LIVE_LAB"
+    OPERATIONAL_RECORD = "OPERATIONAL_RECORD"
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ _REASON_EXPLANATIONS = {
     "AUTHORIZATION_MISSING": "No matching independent approval is available.",
     "AUTHORIZATION_DENIED": "An applicable approval record denies the proposal.",
     "OBSERVATIONS_NOT_SUPPLIED": "No independent simulated outcome observations were submitted.",
+    "LIVE_OUTCOME_UNVERIFIED": "This operational advisory has no independent live outcome verification.",
     "PROTECTED_SERVICE_DISRUPTION": "Independent synthetic observations corroborate harm to a protected service.",
     "SIMULATED_SAFE_OUTCOME": "The observed synthetic interval meets the applicable verification gates.",
 }
@@ -211,7 +213,10 @@ def evaluate_research_pipeline(request: PipelineRequest, context: PipelineContex
                            mode=e4.mode.value if e4.mode else None)
 
     e5 = None
-    if request.simulation_observations is None:
+    if binding.source is SourceProvenance.OPERATIONAL_RECORD:
+        verification = _stage("UNVERIFIED", "Live outcome verification",
+                              ("LIVE_OUTCOME_UNVERIFIED",), ("LIVE_OUTCOME_UNVERIFIED",))
+    elif request.simulation_observations is None:
         verification = _stage("PENDING", "Simulation verification", ("OBSERVATIONS_NOT_SUPPLIED",), ("OBSERVATIONS_NOT_SUPPLIED",))
     else:
         simulation = context.simulation
@@ -246,7 +251,9 @@ def evaluate_research_pipeline(request: PipelineRequest, context: PipelineContex
         steps.add("COLLECT_AUTHENTICATED_EVIDENCE")
     if e3 and e3.suggested_alternatives:
         steps.add("REASSESS_ALTERNATIVES_OFFLINE")
-    if verification.status in ("PENDING", "UNVERIFIED", "PARTIALLY_VERIFIED"):
+    if binding.source is SourceProvenance.OPERATIONAL_RECORD:
+        steps.add("REVIEW_INDEPENDENT_LIVE_OUTCOME_REQUIREMENTS")
+    elif verification.status in ("PENDING", "UNVERIFIED", "PARTIALLY_VERIFIED"):
         steps.add("REVIEW_SIMULATION_EVIDENCE_REQUIREMENTS")
     if verification.status == "VERIFIED_HARMFUL":
         steps.add("REVIEW_SIMULATED_SERVICE_IMPACT")

@@ -447,29 +447,35 @@
                 <span style="font-size: 1.1rem;">📋</span>
                 <strong id="inc-policy-name" style="color: #f1f5f9;">Attack-Specific Response Policy</strong>
               </div>
-              <span id="inc-policy-capability-badge" class="badge badge-slate text-xs">Ready for Dispatch</span>
+              <span id="inc-policy-capability-badge" class="badge badge-slate text-xs">Advisory only</span>
             </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 10px; font-size: 0.82rem;">
               <div>
-                <span class="muted">Selected Response:</span>
+                <span class="muted">Existing policy suggestion</span>
                 <div id="inc-policy-response" class="mono-text" style="color: #38bdf8; font-weight: 600;">--</div>
               </div>
               <div>
-                <span class="muted">Defensive Scope:</span>
+                <span class="muted">Decision Journey proposal</span>
+                <div id="inc-policy-assessed" class="mono-text">--</div>
+                <div id="inc-policy-assessed-target" class="mono-text muted"></div>
+              </div>
+              <div>
+                <span class="muted">Policy scope</span>
                 <div id="inc-policy-scope" class="mono-text" style="color: #cbd5e1;">--</div>
               </div>
               <div>
-                <span class="muted">Duration / Timeout:</span>
+                <span class="muted">Policy duration</span>
                 <div id="inc-policy-duration" class="mono-text" style="color: #cbd5e1;">--</div>
               </div>
               <div>
-                <span class="muted">Verification Method:</span>
+                <span class="muted">Policy verification method</span>
                 <div id="inc-policy-verification" class="mono-text" style="color: #a7f3d0;">--</div>
               </div>
             </div>
             <div id="inc-policy-desc" class="text-xs muted" style="margin-top: 10px; line-height: 1.4; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px;">
-              Loading policy parameters…
+              Policy information is unavailable until an incident is selected.
             </div>
+            <p id="inc-policy-authorization" class="text-xs muted"></p>
           </div>
 
           <!-- Active Temporary Control Timer Banner (visible when active temporary control exists) -->
@@ -503,7 +509,7 @@
 
           <!-- Response Actions History List -->
           <div class="actions-history-list" id="incident-actions-container">
-            <p class="muted p-no-actions">No response actions recorded for this incident. Use 'Request Containment' to initiate a block.</p>
+            <p class="muted p-no-actions">No response actions recorded for this incident.</p>
           </div>
         </section>
       </div>

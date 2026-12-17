@@ -7,6 +7,8 @@
   <link rel="stylesheet" href="/lab.css">
   <link rel="stylesheet" href="/resilient.css">
   <script defer src="/resilient.js"></script>
+  <link rel="stylesheet" href="/decision_journey.css">
+  <script defer src="/decision_journey.js"></script>
   <script defer src="/lab.js"></script>
 </head>
 <body class="resilient research-mode">
@@ -43,7 +45,7 @@
         </section>
         <section id="investigation" class="view" hidden><h1>Incident investigation</h1><div id="incident" class="panel"></div></section>
         <section id="identity" class="view" hidden><h1>IP intelligence</h1><div id="history-chart" class="rs-charts"></div><div id="history" class="panel"></div></section>
-        <section id="decisions" class="view" hidden><h1>Research decisions</h1><p class="muted">Select a stage to inspect its recorded assessment.</p><div id="stages" class="pipeline" role="tablist" aria-label="Assessment stages"></div><section id="stage-details" class="panel stage-details" aria-live="polite">Select a replayed event or research case.</section></section>
+        <section id="decisions" class="view" hidden><h1>Decision Journey</h1><p class="muted">Select a stage to inspect its recorded assessment.</p><div id="stages" class="pipeline" role="tablist" aria-label="Assessment stages"></div><section id="stage-details" class="panel stage-details" aria-live="polite">Select a replayed event or research case.</section><section id="journey-overview" class="panel journey-overview"></section></section>
         <section id="report" class="view" hidden><h1>Investigation report</h1><div class="row"><button id="copy">Copy anonymized JSON</button><button id="export">Export anonymized JSON</button></div><div id="report-data" class="panel"></div></section>
         <section id="analytics" class="view" hidden><h1>Research analytics</h1><section class="panel"><h2>Measured experiments</h2><div id="measured-experiments" aria-live="polite">Loading measured results…</div></section><div id="analytics-charts" class="rs-charts"></div><div id="analytics-data" class="panel"></div><button id="evaluation">Show offline ground-truth totals</button><div id="labels" class="panel" hidden></div></section>
         <section id="topology" class="view" hidden><h1>Network topology</h1><p>Configured VirtualBox topology · Live status unmeasured</p>

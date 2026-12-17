@@ -112,6 +112,17 @@ class TestResearchPipeline(unittest.TestCase):
         self.assertEqual(result.verification.status, "UNVERIFIED")
         self.assertFalse(result.live_enforcement_permitted)
 
+    def test_operational_record_binding_never_verifies_a_live_or_simulated_outcome(self):
+        context = replace(self.context, provenance=replace(self.provenance, source=SourceProvenance.OPERATIONAL_RECORD))
+        for observations in (None, []):
+            with self.subTest(observations=observations):
+                result = self.evaluate(replace(self.request, simulation_observations=observations), context)
+                self.assertEqual(result.source_provenance, SourceProvenance.OPERATIONAL_RECORD)
+                self.assertEqual(result.verification.status, "UNVERIFIED")
+                self.assertIn("LIVE_OUTCOME_UNVERIFIED", result.verification.reasons)
+                self.assertFalse(result.live_enforcement_permitted)
+                self.assertFalse(result.action_executed)
+
     def test_malformed_inputs_and_reversed_order(self):
         good = self.evaluate()
         reordered = self.evaluate(replace(self.request, observations=self.fixture.bundle[::-1]))
